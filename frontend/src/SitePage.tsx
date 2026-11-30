@@ -10,14 +10,15 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { Button, Select, cx } from "@design";
 import { errorText, type Job } from "./api";
 import { MAX_PLANS, renumber, siteLabels, stackOnto, unstack, type FloorModel, type FloorRef, type Site } from "./building";
-import { BuildingPage, useFloorJobs } from "./BuildingPage";
+import { BuildingPage } from "./BuildingPage";
+import { useJobs } from "./useJob";
 
 const BuildingView = lazy(() => import("./BuildingView").then((m) => ({ default: m.BuildingView })));
 
 const DRAG_TYPE = "application/x-autobim-stack";
 
 export function SitePage({ site, onChange }: { site: Site; onChange: (s: Site) => void }) {
-  const jobs = useFloorJobs(site.stacks.flat().map((f) => f.jobId));
+  const jobs = useJobs(site.stacks.flat().map((f) => f.jobId));
   const [open, setOpen] = useState<number | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);

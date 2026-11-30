@@ -5,7 +5,7 @@
 //   내 건물(#b=…): 층마다 올린 도면의 작업 ID + 층고·계단·용도. 주소에 다 들어 있어 새로 고쳐도 남는다.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Dialog, PanelSection, Segmented, Select, SpecList, StageBar, TextField, cx } from "@design";
-import { createJob, getJob, ApiError, errorText, ACCEPT, MAX_UPLOAD_MB, fileUrl, downloadName, type Job } from "./api";
+import { ApiError, errorText, ACCEPT, MAX_UPLOAD_MB, fileUrl, downloadName, type Job } from "./api";
 import {
   USE_LABEL, SLAB_MM, buildingHash, effectiveStairs, defaultFloorHeight, nextStairId, stairDims, stairRiseTread,
   type Building, type FloorModel, type FloorRef, type Stair, type UseKey,
@@ -14,7 +14,8 @@ import { LEVEL_LABEL, STAIR_STD, review, type Finding } from "./rules";
 import { RISK_PIN, elementLabel, groupFindings, sortFindings } from "./riskPin";
 import { ALL_LAYERS, LAYER_LABEL, type Layer } from "./BuildingView";
 import { PlanView } from "./PlanView";
-import { retryable } from "./useJob";
+import { useJobs } from "./useJob";
+import { createJobRemembered } from "./history";
 
 const BuildingView = lazy(() => import("./BuildingView").then((m) => ({ default: m.BuildingView })));
 
@@ -27,7 +28,7 @@ type Props = {
 export function BuildingPage({ sample, building, onChange, title, back }: Props) {
   // 샘플은 화면 안에서만 고친다(주소에 안 남음)
   const [sampleState, setSampleState] = useState<{ use: UseKey; floors: FloorModel[] } | null>(sample ? { use: "apartment", floors: sample } : null);
-  const jobs = useFloorJobs(building?.floors.map((f) => f.jobId) ?? []);
+  const jobs = useJobs(building?.floors.map((f) => f.jobId) ?? []);
 
   const use: UseKey = sampleState?.use ?? building?.use ?? "apartment";
   const refs: FloorRef[] = sampleState?.floors ?? building?.floors ?? [];
@@ -330,7 +331,7 @@ function AddFloor({ onAdded }: { onAdded: (j: Job) => void }) {
           if (!f) return;
           if (f.size > MAX_UPLOAD_MB * 1024 * 1024) return setErr(`파일이 너무 커요. ${MAX_UPLOAD_MB}MB 이하로 올려 주세요.`);
           setBusy(true); setErr(undefined);
-          try { onAdded(await createJob(f)); } catch (x) { setErr(x instanceof ApiError ? x.message : "올리지 못했어요."); } finally { setBusy(false); }
+          try { onAdded(await createJobRemembered(f)); } catch (x) { setErr(x instanceof ApiError ? x.message : "올리지 못했어요."); } finally { setBusy(false); }
         }} />
       <Button variant="secondary" block loading={busy} onClick={() => input.current?.click()}>위층 도면 올리기</Button>
       {err ? <p role="alert" className="mt-2 text-body-sm text-danger">{err}</p> : null}
@@ -473,33 +474,6 @@ function StepsField({ value, onCommit, hint }: { value: number; onCommit: (v: nu
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && commit()} />
   );
-}
-
-/** 층마다 작업 상태를 불러오고, 아직 인식 중이면 따라간다 */
-export function useFloorJobs(ids: string[]) {
-  const [jobs, setJobs] = useState<Record<string, Job | null>>({});
-  const key = ids.join(",");
-  useEffect(() => {
-    let stop = false;
-    const timers: number[] = [];
-    const load = async (id: string, n = 0) => {
-      try {
-        const j = await getJob(id);
-        if (stop) return;
-        setJobs((m) => ({ ...m, [id]: j }));
-        if (j.status === "queued" || j.status === "running") timers.push(window.setTimeout(() => load(id, n + 1), Math.min(3000, 800 + n * 200)));
-      } catch (e) {
-        if (stop) return;
-        // 잠깐 끊긴 것이면 마지막으로 받은 값을 두고 다시 묻는다. 작업이 없을 때(404)만 "찾을 수 없음"으로
-        if (e instanceof ApiError && retryable(e)) timers.push(window.setTimeout(() => load(id, n + 1), 3000));
-        else setJobs((m) => ({ ...m, [id]: null }));
-      }
-    };
-    ids.forEach((id) => load(id));
-    return () => { stop = true; timers.forEach(clearTimeout); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return jobs;
 }
 
 export { buildingHash, defaultFloorHeight };
