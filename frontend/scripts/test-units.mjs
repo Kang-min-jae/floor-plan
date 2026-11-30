@@ -1,19 +1,26 @@
-// 순수 함수 테스트 — 객체별 점검(checks.ts), 도면 덩어리 찾기(sheet.ts), 건물 쌓기(building.ts).
+// 순수 함수 테스트 — 객체별 점검(checks.ts), 도면 덩어리 찾기(sheet.ts), 건물 쌓기(building.ts), 내 기록(history.ts).
 // 실행: npm test  (esbuild로 TS를 묶어 node --test로 돌린다. esbuild는 vite가 함께 설치한다)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const dir = mkdtempSync(join(tmpdir(), "autobim-test-"));
-const entry = join(dir, "entry.ts");
-const src = new URL("../src/", import.meta.url).pathname;
-writeFileSync(entry, `export * from "${src}checks"; export { findBlobs } from "${src}sheet"; export { stackOnto, unstack, siteLabels, decodeSite, siteHash } from "${src}building";`);
-await build({ entryPoints: [entry], bundle: true, format: "esm", platform: "node", outfile: join(dir, "out.mjs"), logLevel: "silent" });
-const { checkPlan, hasOtherPlans, findBlobs, stackOnto, unstack, siteLabels, decodeSite, siteHash } = await import(pathToFileURL(join(dir, "out.mjs")).href);
+// 시작 코드를 파일로 쓰지 않고 esbuild에 바로 넘긴다(stdin). src 기준 상대 경로라 Windows·macOS·Linux에서 똑같이 찾는다.
+// (전에는 URL.pathname을 썼는데 Windows에서 "/C:/…"가 돼 esbuild가 파일을 못 찾았다)
+await build({
+  stdin: {
+    contents: `export * from "./checks"; export { findBlobs } from "./sheet"; export { stackOnto, unstack, siteLabels, decodeSite, siteHash } from "./building"; export { parseHistory, addItem, HISTORY_MAX } from "./history";`,
+    resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
+    loader: "ts",
+  },
+  bundle: true, format: "esm", platform: "node", outfile: join(dir, "out.mjs"), logLevel: "error",
+  define: { "import.meta.env": "{}" }, // api.ts가 읽는 Vite 환경 값 — 테스트에서는 비워 둔다
+});
+const { checkPlan, hasOtherPlans, findBlobs, stackOnto, unstack, siteLabels, decodeSite, siteHash, parseHistory, addItem, HISTORY_MAX } = await import(pathToFileURL(join(dir, "out.mjs")).href);
 
 // 8m × 5m 방 하나: 외벽 4개 + 문 1개 + 창 1개
 const wall = (id, x0, y0, x1, y1, o = {}) => ({ id, start: { x: x0, y: y0 }, end: { x: x1, y: y1 }, thickness: 200, height: 2400, kind: "exterior", confidence: 0.9, ...o });
@@ -93,4 +100,22 @@ test("건물 쌓기·떼기: 층 이름과 건물 이름표", () => {
   const back = decodeSite(siteHash(s2).slice(3));
   assert.deepEqual(back.stacks, s2.stacks);
   assert.equal(decodeSite("bm90LWpzb24"), null);
+});
+
+test("내 기록: 깨진 값은 버리고, 같은 작업은 앞으로, 최대 개수", () => {
+  const id = (c) => c.repeat(32);
+  const ok = { jobId: id("a"), filename: "a.png", at: "2026-11-30T01:00:00Z" };
+  assert.deepEqual(parseHistory(null), []);
+  assert.deepEqual(parseHistory("not json"), []);
+  assert.deepEqual(parseHistory('{"jobId":"x"}'), [], "배열이 아니면 빈 목록");
+  const raw = JSON.stringify([ok, { ...ok }, { jobId: "../etc", at: ok.at }, { jobId: id("b"), at: "어제" }, { jobId: id("c"), filename: "", at: ok.at, sheet: 3 }]);
+  assert.deepEqual(parseHistory(raw), [ok, { jobId: id("c"), filename: "도면", at: ok.at }], "중복·잘못된 ID·잘못된 시각은 빼고, 빈 이름은 '도면'");
+  const b = { jobId: id("b"), filename: "b.png", at: "2026-11-30T02:00:00Z" };
+  assert.deepEqual(addItem([ok, b], { ...ok, at: "2026-11-30T03:00:00Z" }).map((x) => x.jobId[0]), ["a", "b"], "다시 올린 작업은 앞으로");
+  assert.deepEqual(addItem([ok], b).map((x) => x.jobId[0]), ["b", "a"]);
+  const many = Array.from({ length: HISTORY_MAX }, (_, i) => ({ jobId: i.toString(16).padStart(32, "0"), filename: "x", at: ok.at }));
+  const next = addItem(many, b);
+  assert.equal(next.length, HISTORY_MAX);
+  assert.equal(next[0].jobId, b.jobId);
+  assert.ok(!next.some((x) => x.jobId === many[HISTORY_MAX - 1].jobId), "가장 오래된 것이 빠진다");
 });

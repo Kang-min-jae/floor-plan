@@ -26,7 +26,9 @@ Auto-BIM 프론트를 처음 읽는 사람(나 포함)을 위한 설명. 위에�
 | 파일 | 하는 일 | 먼저 볼 곳 |
 |---|---|---|
 | `api.ts` | 서버와 주고받는 **유일한** 곳. 계약 타입, 오류 코드 → 한국어, 호출 함수 | 맨 위 타입들 = 백엔드 `docs/api.md` |
-| `useJob.ts` | 작업 상태 따라가기(폴링). 끝나면 멈추고, 오래 걸리면 덜 자주 묻는다 | `poll` 함수 |
+| `useJob.ts` | 작업 상태 따라가기(폴링). 끝나면 멈추고, 오래 걸리면 덜 자주 묻는다 · 작업 여러 개의 상태(`useJobs` — 건물 층·나눈 도면·내 기록) | `poll`, `useJobs` |
+| `history.ts` | **내 기록**: 올린 작업 목록을 읽고 쓰는 유일한 곳. 지금은 이 브라우저(localStorage), 로그인 API가 오면 `historyStore`만 서버 구현으로 바꾼다. 올리기는 모두 `createJobRemembered`를 거친다 | `HistorySource`, `parseHistory` |
+| `HistoryPage.tsx` | 내 기록 화면(`#history`): 파일 이름·올린 시각·상태·다시 열기·.dxf·지우기 | `stateOf` |
 | `App.tsx` | 화면 고르기: 작업 없음 → 올리기 / 처리 중 → 진행 표시 / 결과 있음 → 작업 화면 | `Shell`의 `content` 정하는 부분 |
 | `Workspace.tsx` | 작업 화면 전체. 무대(3D·평면 전환은 무대 위 왼쪽 위) + 오른쪽 패널(01 실제 크기 · 02 고른 요소 · 03 확인 필요 · 04 바뀔 내용) | 맨 위 주석의 데이터 흐름 |
 | `draft.ts` | **고칠 내용(초안)**. 고치기 동작, 서버로 보낼 형태로 바꾸기, 미리보기 Plan, 사람이 읽는 목록 | `toRequest`, `previewPlan` |

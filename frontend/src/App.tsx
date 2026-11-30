@@ -5,7 +5,8 @@
 // 새로 고침하거나 주소(#job-…)를 공유해도 같은 화면이 나온다.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Button, EmptyState, ProgressBar, SiteHeader, SpecList, Stepper, ToastProvider, cx } from "@design";
-import { ACCEPT, ApiError, MAX_UPLOAD_MB, createJob, errorText } from "./api";
+import { ACCEPT, ApiError, MAX_UPLOAD_MB, errorText } from "./api";
+import { createJobRemembered } from "./history";
 import { useJob } from "./useJob";
 import { SAMPLE_FLOORS } from "./sampleBuilding";
 import { MAX_PLANS, buildingFromHash, buildingHash, defaultFloorHeight, siteFromHash, siteHash, type Building, type Site } from "./building";
@@ -17,6 +18,7 @@ import { detectRegions, readImage, type Region } from "./sheet";
 const BuildingView = lazy(() => import("./BuildingView").then((m) => ({ default: m.BuildingView })));
 const BuildingPage = lazy(() => import("./BuildingPage").then((m) => ({ default: m.BuildingPage })));
 const SitePage = lazy(() => import("./SitePage").then((m) => ({ default: m.SitePage })));
+const HistoryPage = lazy(() => import("./HistoryPage").then((m) => ({ default: m.HistoryPage })));
 
 // 방금 올린 원본 그림(작업 ID → 파일). 결과 화면에서 "도면 나누기"를 누르면 다시 고르지 않고 바로 나눌 수 있게 — 새로 고치면 사라진다
 const uploaded = new Map<string, File>();
@@ -26,8 +28,9 @@ const STEPS = ["도면 올리기", "벽·문·창 인식", "확인·고치기·�
 // 주소 #job-<작업 ID> — 결과를 다시 열거나 팀원에게 보낼 수 있게
 const jobFromHash = () => (location.hash.match(/^#job-([0-9a-f]{32})$/) ?? [])[1] ?? null;
 // 메뉴 페이지 — 첫 화면에는 글을 거의 두지 않고, 설명은 메뉴에서 찾아가게 한다
-type Page = "home" | "how" | "about" | "sample";
-const pageFromHash = (): Page => (location.hash === "#how" ? "how" : location.hash === "#about" ? "about" : location.hash === "#sample" ? "sample" : "home");
+type Page = "home" | "how" | "about" | "sample" | "history";
+const PAGES: Record<string, Page> = { "#how": "how", "#about": "about", "#sample": "sample", "#history": "history" };
+const pageFromHash = (): Page => PAGES[location.hash] ?? "home";
 
 export default function App() {
   return (
@@ -68,7 +71,7 @@ function Shell() {
     async (file: File) => {
       setUploading(true);
       try {
-        const j = await createJob(file);
+        const j = await createJobRemembered(file);
         uploaded.set(j.id, file);
         history.pushState(null, "", `#job-${j.id}`);
         setJobId(j.id);
@@ -108,7 +111,7 @@ function Shell() {
       const ids: string[] = [];
       for (let i = 0; i < parts.length; i++) {
         setSplitBusy(`${i + 1} / ${parts.length} 올리는 중`);
-        ids.push((await createJob(parts[i])).id);
+        ids.push((await createJobRemembered(parts[i], { sheet: split.file.name })).id);
       }
       const sheet = split.file.name;
       setSplit(null);
@@ -153,6 +156,12 @@ function Shell() {
     content = (
       <Suspense fallback={null}>
         <BuildingPage sample={SAMPLE_FLOORS} />
+      </Suspense>
+    );
+  } else if (!jobId && page === "history") {
+    content = (
+      <Suspense fallback={null}>
+        <HistoryPage />
       </Suspense>
     );
   } else if (!jobId && page === "how") {
@@ -214,6 +223,7 @@ function Shell() {
         items={[
           { label: "변환하기", href: "#", current: !jobId && !building && !site && page === "home" },
           { label: "샘플 건물", href: "#sample", current: !jobId && page === "sample" },
+          { label: "내 기록", href: "#history", current: !jobId && page === "history" },
           { label: "사용법", href: "#how", current: !jobId && page === "how" },
           { label: "소개", href: "#about", current: !jobId && page === "about" },
         ]}

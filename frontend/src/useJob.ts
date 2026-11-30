@@ -72,3 +72,34 @@ export function useJob(id: string | null) {
 
   return { job, error, busy: busy(job), track, refresh: () => id && poll(id, gen.current) };
 }
+
+/**
+ * 작업 여러 개의 상태를 한 번씩 불러오고, 아직 인식 중인 것은 끝날 때까지 따라간다(건물 층·나눈 도면·내 기록).
+ * 값: 작업 / null(없음 — 지워졌거나 보관 기간이 지남, 404) / 아직 없음(불러오는 중).
+ * 잠깐 끊긴 것(5xx·연결 끊김)이면 마지막 값을 두고 다시 묻는다. 서버가 계속 안 되면 10번에서 멈춘다(작업마다 3초 간격).
+ */
+export function useJobs(ids: string[]) {
+  const [jobs, setJobs] = useState<Record<string, Job | null>>({});
+  const key = ids.join(",");
+  useEffect(() => {
+    let stop = false;
+    const timers: number[] = [];
+    const load = async (id: string, n = 0, fails = 0) => {
+      try {
+        const j = await getJob(id);
+        if (stop) return;
+        setJobs((m) => ({ ...m, [id]: j }));
+        if (busy(j)) timers.push(window.setTimeout(() => load(id, n + 1), Math.min(3000, 800 + n * 200)));
+      } catch (e) {
+        if (stop) return;
+        if (e instanceof ApiError && retryable(e)) {
+          if (fails < 10) timers.push(window.setTimeout(() => load(id, n + 1, fails + 1), 3000));
+        } else setJobs((m) => ({ ...m, [id]: null }));
+      }
+    };
+    ids.forEach((id) => load(id));
+    return () => { stop = true; timers.forEach(clearTimeout); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return jobs;
+}
