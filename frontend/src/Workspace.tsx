@@ -4,10 +4,11 @@
 //   job.plan (서버 결과) ─┬─▶ previewPlan(plan, draft) ─▶ 평면·속성 패널 (고칠 내용 미리보기)
 //                        └─▶ 3D (서버가 만든 glb — 적용해야 바뀐다)
 //   사용자가 고친 것 ─▶ draft ─(적용)─▶ POST /supplement ─▶ revision+1 ─▶ 폴링 ─▶ 새 job.plan·glb
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Badge, Button, PanelSection, Segmented, SpecList, TextField, cx, useToast } from "@design";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Button, Checkbox, PanelSection, Segmented, SpecList, StageBar, TextField, cx, useToast } from "@design";
 import { ApiError, downloadName, fileUrl, supplement, type Job, type Plan } from "./api";
-import { PlanView } from "./PlanView";
+import { PlanView, type PlanOverlay } from "./PlanView";
+import { useSourceImage } from "./sourceImages";
 import { Inspector } from "./Inspector";
 import {
   OPENING_LABEL, REASON_LABEL, SCALE_LABEL, buildingWidthMm, elementName, findElement, mm, planBounds,
@@ -34,6 +35,19 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
   const [sending, setSending] = useState(false);
   const [viewerErr, setViewerErr] = useState<string>();
   const [kind, setKind] = useState<KindFilter>("all");
+  // 원본 도면 겹쳐 보기(평면 보기). 원본은 이 브라우저에 보관한 것 — 없으면 다시 고르게 한다
+  const imagePlan = plan.source.type === "image" && !!plan.source.width_px && !!plan.source.height_px && !!plan.scale.mm_per_px;
+  const source = useSourceImage(job.id, imagePlan);
+  const [overlayOn, setOverlayOn] = useState(true);
+  const [overlayOpacity, setOverlayOpacity] = useState(0.5);
+  const [pickErr, setPickErr] = useState<string>();
+  const overlay: PlanOverlay | null =
+    imagePlan && overlayOn && source.img
+      ? { url: source.img.url, widthPx: plan.source.width_px!, heightPx: plan.source.height_px!, mmPerPx: plan.scale.mm_per_px!, opacity: overlayOpacity }
+      : null;
+  // 인식에 쓴 그림과 고른 원본의 가로세로 비가 다르면 정확히 겹치지 않는다(시험용 Fake 모델은 그림과 상관없는 크기로 인식한다)
+  const overlayMismatch = !!(imagePlan && source.img &&
+    Math.abs(source.img.width / source.img.height - plan.source.width_px! / plan.source.height_px!) > 0.02 * (plan.source.width_px! / plan.source.height_px!));
 
   const preview = useMemo(() => previewPlan(plan, draft), [plan, draft]);
   const removed = useMemo(() => removedSet(plan, draft), [plan, draft]);
@@ -104,6 +118,37 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
   const isDone = (r: (typeof rows)[number]) => !r.checks.length && draft.resolved.includes(r.id);
   const shownRows = kind === "all" ? rows : rows.filter((r) => r.kind === kind);
   const left = rows.filter((r) => !isDone(r)).length;
+  // 확인할 것 차례로 넘기기 — 지금 보이는 종류(전체·벽·문·창)에서 아직 안 끝난 요소를 목록 순서(오류 먼저)대로.
+  // 맞춤법 검사기·코드 리뷰처럼 "다음"으로 하나씩 보고, 확인하면 다음 것으로 넘어간다. 키보드: N 다음 · P 이전
+  const queue = shownRows.filter((r) => !isDone(r)).map((r) => r.id);
+  const qPos = selected ? queue.indexOf(selected) : -1;
+  const step = (dir: 1 | -1, skip?: string) => {
+    const q = skip ? queue.filter((id) => id !== skip) : queue;
+    if (!q.length) return; // 마지막 것을 확인했으면 그대로 둔다(확인 완료 취소를 바로 누를 수 있게)
+    const from = skip ?? selected;
+    const i = from ? queue.indexOf(from) : -1;
+    if (i < 0) return setSelected(dir > 0 ? q[0] : q[q.length - 1]);
+    // queue에서 지금 자리 다음(이전)에 오는 것 중 q에 남은 첫 요소, 끝이면 처음으로 돌아간다
+    for (let k = 1; k <= queue.length; k++) {
+      const id = queue[(i + dir * k + queue.length * 2) % queue.length];
+      if (q.includes(id)) return setSelected(id);
+    }
+  };
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (document.querySelector("dialog[open], [role=dialog]")) return; // 도면 나누기 같은 창이 떠 있으면 그 창 차례
+      const k = e.key.toLowerCase();
+      if (k === "n") { e.preventDefault(); stepRef.current(1); }
+      else if (k === "p") { e.preventDefault(); stepRef.current(-1); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const planChecks = checkMap.get("plan") ?? [];
   const selChecks = selected ? checkMap.get(selected) ?? [] : [];
 
@@ -178,11 +223,51 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
                 <p className="grid aspect-4/3 place-items-center p-6 text-center text-body-sm text-ink-3">{viewerErr ?? "3D 파일이 없어요."}</p>
               )
             ) : (
-              <div className="aspect-4/3 px-3 pt-14 pb-3">
-                <PlanView plan={preview} removed={removed} review={reviewIds} risky={issueIds} selected={selected} onSelect={setSelected} />
-              </div>
+              <>
+                <div className={cx("aspect-4/3 px-3 pt-14 pb-3", imagePlan && "md:pb-16")}>
+                  <PlanView plan={preview} removed={removed} review={reviewIds} risky={issueIds} selected={selected} onSelect={setSelected} overlay={overlay} />
+                </div>
+                {imagePlan ? (
+                  <StageBar label="원본 도면">
+                    {source.img ? (
+                      <>
+                        <Checkbox size="sm" label="원본 겹쳐 보기" checked={overlayOn} onChange={(e) => setOverlayOn(e.target.checked)} />
+                        <label className={cx("flex min-w-48 flex-1 items-center gap-3 text-label text-ink-2", !overlayOn && "opacity-50")}>
+                          <span className="shrink-0">진하기</span>
+                          <input type="range" min={0.1} max={1} step={0.05} value={overlayOpacity} disabled={!overlayOn}
+                            onChange={(e) => setOverlayOpacity(Number(e.target.value))}
+                            className="min-w-0 flex-1 accent-(--color-ink)" aria-valuetext={`${Math.round(overlayOpacity * 100)}%`} />
+                          <span className="w-10 shrink-0 text-right tabular-nums text-ink">{Math.round(overlayOpacity * 100)}%</span>
+                        </label>
+                      </>
+                    ) : source.img === null ? (
+                      <span className="text-label text-ink-3">이 브라우저에 원본이 없어요(다른 기기에서 올렸거나 기록을 지웠어요)</span>
+                    ) : (
+                      <span className="text-label text-ink-3">원본을 찾는 중…</span>
+                    )}
+                    {source.img !== undefined ? (
+                      <label className="cursor-pointer text-label text-ink-2 underline underline-offset-4 hover:text-ink">
+                        {source.img ? "다른 원본 고르기" : "원본 고르기"}
+                        <input type="file" accept=".png,.jpg,.jpeg,.bmp,.webp,.tif,.tiff" className="sr-only"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f) return;
+                            setPickErr(undefined);
+                            try { await source.pick(f); setOverlayOn(true); } catch { setPickErr("이 파일은 브라우저에서 열 수 없어요. PNG·JPG로 골라 주세요."); }
+                          }} />
+                      </label>
+                    ) : null}
+                  </StageBar>
+                ) : null}
+              </>
             )}
           </div>
+          {tab === "plan" && (overlayMismatch || pickErr) ? (
+            <p role="status" className="mt-3 text-label text-ink-2">
+              {pickErr ?? `원본(${source.img!.width} × ${source.img!.height} px)과 인식에 쓴 그림(${plan.source.width_px} × ${plan.source.height_px} px)의 가로세로 비가 달라 정확히 겹치지 않아요. 다른 그림을 골랐거나, 시험용 모델이 돌고 있을 수 있어요.`}
+            </p>
+          ) : null}
           {/* 무대 아래: 색 약속 + 수치 한 줄 */}
           <Legend />
           <SpecList
@@ -213,7 +298,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
             {selected ? (
               <>
                 {selChecks.length ? <CheckNotes checks={selChecks} className="mb-4" /> : null}
-                <Inspector key={selected} plan={plan} preview={preview} draft={draft} setDraft={setDraft} id={selected} onSelect={setSelected} />
+                <Inspector key={selected} plan={plan} preview={preview} draft={draft} setDraft={setDraft} id={selected} onSelect={setSelected} onResolved={(id) => step(1, id)} />
               </>
             ) : (
               <p className="text-body-sm text-ink-3">3D나 평면에서 벽·문·창을 누르면 여기서 값을 고칠 수 있어요.</p>
@@ -235,6 +320,23 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
                     value: v, label, count: (v === "all" ? rows : rows.filter((r) => r.kind === v)).length || undefined,
                   }))}
                 />
+                {/* 차례로 넘기기 */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-line py-2" role="group" aria-label="확인할 것 차례로 보기">
+                  {queue.length ? (
+                    <>
+                      <span className="text-body-sm text-ink-2">
+                        확인할 것 <span className="tabular-nums text-ink">{qPos >= 0 ? `${qPos + 1} / ${queue.length}` : `${queue.length}개`}</span>
+                      </span>
+                      <span className="ml-auto flex items-center gap-1">
+                        <Button size="sm" variant="text" onClick={() => step(-1)} aria-keyshortcuts="P">‹ 이전</Button>
+                        <Button size="sm" variant="secondary" onClick={() => step(1)} aria-keyshortcuts="N">{qPos >= 0 ? "다음 ›" : "처음부터 보기 ›"}</Button>
+                      </span>
+                      <span className="w-full text-label text-ink-3">키보드 N 다음 · P 이전 · 확인하면 다음 것으로 넘어가요</span>
+                    </>
+                  ) : (
+                    <span className="text-body-sm text-ink-2">이 종류는 모두 확인했어요.</span>
+                  )}
+                </div>
                 <ul className="divide-y divide-line">
                   {shownRows.map((r) => {
                     const done = isDone(r);

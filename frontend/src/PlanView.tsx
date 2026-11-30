@@ -18,7 +18,16 @@ type Props = {
   stairs?: Stair[]; // 사용자가 그린 계단
   risky?: Set<string>; // 위험으로 걸린 요소(빨간 테두리)
   onDrawStair?: (r: { x0: number; y0: number; x1: number; y1: number }) => void; // 있으면 "계단 그리기" 상태 — 끌어서 사각형
+  overlay?: PlanOverlay | null; // 원본 도면을 위에 겹쳐 보기
 };
+
+/**
+ * 원본 도면 겹치기. 백엔드는 인식한 그림의 픽셀 (px, py)를 Plan의 (px × s, (H − py) × s) mm로 옮긴다
+ * (autobim-be app/recognition/pipeline.py `to_mm`, s = scale.mm_per_px, H = source.height_px, 왼쪽 아래가 원점).
+ * 그래서 원본 그림은 Plan 좌표에서 x 0 ~ W·s, y 0 ~ H·s 사각형을 차지한다. 축척을 고쳐도(보충 입력) 원점 기준으로
+ * 좌표와 s가 함께 바뀌므로 이 관계는 그대로다.
+ */
+export type PlanOverlay = { url: string; widthPx: number; heightPx: number; mmPerPx: number; opacity: number };
 
 /** 중심선과 두께로 벽 사각형 네 꼭짓점 */
 function wallPoly(w: Wall, from = 0, to = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y), grow = 0) {
@@ -52,7 +61,7 @@ const pressable = (id: string, onSelect: Props["onSelect"]) => ({
   },
 });
 
-export function PlanView({ plan, removed, review, selected, onSelect, stairs = [], risky, onDrawStair }: Props) {
+export function PlanView({ plan, removed, review, selected, onSelect, stairs = [], risky, onDrawStair, overlay }: Props) {
   const flip = useRef<SVGGElement>(null);
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   // 화면 좌표 → 도면(mm) 좌표: 뒤집힌 묶음의 변환 행렬을 거꾸로
@@ -167,6 +176,21 @@ export function PlanView({ plan, removed, review, selected, onSelect, stairs = [
             fill="var(--color-accent)" fillOpacity={0.12} stroke="var(--color-accent)" strokeDasharray="5 3" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         ) : null}
       </g>
+      {/* 원본 도면 — 벽 위에 반투명하게(누르기는 아래 벽·문·창으로 지나간다). 뒤집지 않은 좌표라 그림이 거꾸로 서지 않는다 */}
+      {overlay ? (
+        <image
+          href={overlay.url}
+          x={0}
+          y={-overlay.heightPx * overlay.mmPerPx}
+          width={overlay.widthPx * overlay.mmPerPx}
+          height={overlay.heightPx * overlay.mmPerPx}
+          preserveAspectRatio="none"
+          opacity={overlay.opacity}
+          pointerEvents="none"
+          aria-hidden
+          style={{ mixBlendMode: "multiply" }}
+        />
+      ) : null}
       <defs>
         <marker id="stair-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M0 0 L10 5 L0 10 z" fill="var(--color-ink)" />

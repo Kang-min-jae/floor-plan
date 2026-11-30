@@ -4,13 +4,15 @@
 // 어느 화면을 보여줄지는 "작업(job)의 상태"로만 정한다. 화면 상태를 따로 들고 있지 않으면
 // 새로 고침하거나 주소(#job-…)를 공유해도 같은 화면이 나온다.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Button, EmptyState, ProgressBar, SiteHeader, SpecList, Stepper, ToastProvider, cx } from "@design";
+import { Button, EmptyState, SiteHeader, SpecList, Stepper, ToastProvider, cx } from "@design";
 import { ACCEPT, ApiError, MAX_UPLOAD_MB, errorText } from "./api";
 import { createJobRemembered } from "./history";
+import { loadSource } from "./sourceImages";
 import { useJob } from "./useJob";
 import { SAMPLE_FLOORS } from "./sampleBuilding";
 import { MAX_PLANS, buildingFromHash, buildingHash, defaultFloorHeight, siteFromHash, siteHash, type Building, type Site } from "./building";
 import { Workspace } from "./Workspace";
+import { Recognizing } from "./Recognizing";
 import { SheetSplitter } from "./SheetSplitter";
 import { detectRegions, readImage, type Region } from "./sheet";
 
@@ -178,9 +180,9 @@ function Shell() {
   } else if (job && job.result_revision !== null) {
     content = (
       <Workspace key={job.id} job={job} busy={busy} track={track} onRestart={restart}
-        onSplit={job.input.type === "image" ? () => {
-          // 원본 그림이 아직 브라우저에 있으면 바로, 없으면(새로 고침·다른 사람이 연 주소) 다시 고르게 한다
-          const f = uploaded.get(job.id);
+        onSplit={job.input.type === "image" ? async () => {
+          // 원본 그림이 브라우저에 있으면 바로(방금 올림 → 메모리, 전에 올림 → 이 브라우저 보관함), 없으면(다른 기기에서 연 주소) 다시 고르게 한다
+          const f = uploaded.get(job.id) ?? (await loadSource(job.id));
           if (f) setSplit({ file: f, regions: null, ask: false });
           else repick.current?.click();
         } : undefined}
@@ -202,16 +204,7 @@ function Shell() {
     content = (
       <div className="pt-8">
         <Stepper steps={STEPS} current={1} className="mb-10" />
-        <div className="max-w-lg">
-          <p className="eyebrow mb-3">인식 중</p>
-          <h1 className="font-display text-display-sm tracking-display">{job?.input.filename ?? "도면"}을 읽고 있어요</h1>
-          <p className="mt-2 text-body-sm text-ink-2">벽·문·창을 찾아 3D와 .dxf를 만들어요. 이 주소를 저장해 두면 나중에 다시 열 수 있어요.</p>
-          <ProgressBar
-            className="mt-8"
-            value={job?.status === "running" ? 60 : 15}
-            label={job?.status === "running" ? "인식하고 3D를 만드는 중" : "차례를 기다리는 중"}
-          />
-        </div>
+        <Recognizing jobId={jobId} job={job} />
       </div>
     );
   }

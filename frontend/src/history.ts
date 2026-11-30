@@ -4,11 +4,12 @@
 // 나중: 백엔드가 로그인과 "내 작업 목록" API를 주면 `historyStore`를 서버 구현으로 바꾼다.
 //       화면(HistoryPage)과 올리기 코드는 HistorySource만 보므로 그대로 둔다. 그래서 일부러 비동기(Promise)로 맞춰 두었다.
 //
-// 저장하는 것: 작업 ID · 파일 이름 · 올린 시각(UTC) · 나눈 도면이면 원본 이름. 도면 그림이나 결과는 저장하지 않는다.
+// 저장하는 것: 작업 ID · 파일 이름 · 올린 시각(UTC) · 나눈 도면이면 원본 이름. 원본 그림은 sourceImages.ts(IndexedDB)가 따로 둔다.
 // ⚠ 작업 ID는 그 결과를 여는 열쇠다(주소만 알면 열린다). 같은 브라우저를 쓰는 사람은 기록을 볼 수 있다.
 // 규칙을 바꾸면 scripts/test-units.mjs의 기록 테스트도 함께 고친다.
 import { useCallback, useEffect, useState } from "react";
 import { createJob, type Job } from "./api";
+import { clearSources, deleteSource, saveSource } from "./sourceImages";
 
 export type HistoryItem = {
   jobId: string;
@@ -87,8 +88,9 @@ function write(list: HistoryItem[]) {
 export const localHistory: HistorySource = {
   list: async () => read(),
   add: async (item) => write(addItem(read(), item)),
-  remove: async (jobId) => write(read().filter((x) => x.jobId !== jobId)),
-  clear: async () => write([]),
+  // 기록을 지우면 이 브라우저에 남긴 원본 그림(sourceImages)도 함께 지운다
+  remove: async (jobId) => { write(read().filter((x) => x.jobId !== jobId)); await deleteSource(jobId); },
+  clear: async () => { write([]); await clearSources(); },
 };
 
 /** 지금 쓰는 기록 저장소. 로그인 API가 생기면 여기만 서버 구현으로 바꾼다 */
@@ -99,6 +101,7 @@ export const historyStore: HistorySource = localHistory;
 /** 도면을 올리고(작업 생성) 내 기록에 남긴다. 올리는 곳(첫 화면·도면 나누기·위층 추가)은 모두 이것을 부른다 */
 export async function createJobRemembered(file: File, opts: { sheet?: string } = {}): Promise<Job> {
   const job = await createJob(file);
+  if (job.input.type === "image") await saveSource(job.id, file, file.name); // 겹쳐 보기·도면 나누기용 원본
   await historyStore.add({ jobId: job.id, filename: job.input.filename || file.name, at: job.created_at || new Date().toISOString(), ...opts });
   return job;
 }

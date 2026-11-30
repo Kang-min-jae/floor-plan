@@ -14,6 +14,7 @@ type Props = {
   setDraft: (d: Draft) => void;
   id: string;
   onSelect: (id: string | null) => void;
+  onResolved?: (id: string) => void; // "맞아요, 확인했어요"를 누른 뒤 — 작업 화면이 다음 확인할 것으로 넘긴다
 };
 
 /** mm 숫자 칸: 칸에서 벗어나거나 Enter를 누를 때 반영. 0 이하·숫자 아님은 오류로 보여주고 반영하지 않는다 */
@@ -53,7 +54,7 @@ function setField<T extends Record<string, unknown>>(patch: T | undefined, key: 
   return next;
 }
 
-export function Inspector({ plan, preview, draft, setDraft, id, onSelect }: Props) {
+export function Inspector({ plan, preview, draft, setDraft, id, onSelect, onResolved }: Props) {
   const now = findElement(preview, id);
   const orig = findElement(plan, id);
   if (!now || !orig) return null;
@@ -171,7 +172,7 @@ export function Inspector({ plan, preview, draft, setDraft, id, onSelect }: Prop
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
             {reviews.length ? (
-              <Button variant="secondary" size="sm" aria-pressed={resolved} onClick={() => setDraft(toggleResolved(draft, id))}>
+              <Button variant="secondary" size="sm" aria-pressed={resolved} onClick={() => { setDraft(toggleResolved(draft, id)); if (!resolved) onResolved?.(id); }}>
                 {resolved ? "확인 완료 취소" : "맞아요, 확인했어요"}
               </Button>
             ) : <span />}
