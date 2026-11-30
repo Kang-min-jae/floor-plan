@@ -83,9 +83,9 @@ export function Recognizing({ jobId, job }: { jobId: string; job: Job | null }) 
       {img ? (
         <figure className="lg:col-span-7">
           <div className="relative overflow-hidden bg-surface p-3">
-            <img src={img.url} alt={`올린 도면 ${img.name}`} className="mx-auto block max-h-[28rem] w-auto object-contain" />
-            {/* 훑는 선 — 꾸밈이라 화면낭독기에는 숨긴다. 움직임 줄이기면 한 번만 */}
-            <span aria-hidden className="pointer-events-none absolute inset-x-0 h-0.5 animate-scan bg-accent/60 shadow-[0_0_12px_var(--color-accent)]" />
+            <img src={img.url} alt={`올린 도면 ${img.name}`} className="mx-auto block max-h-112 w-auto object-contain" />
+            {/* 훑는 선 — 꾸밈이라 화면낭독기에는 숨긴다. 움직임 줄이기면 한 번만. 강조색(= 지금 고른 것)은 쓰지 않는다 */}
+            <span aria-hidden className="pointer-events-none absolute inset-x-0 h-0.5 animate-scan bg-ink/40" />
           </div>
           <figcaption className="mt-2 text-label tabular-nums text-ink-3">올린 도면 · {img.width} × {img.height} px</figcaption>
         </figure>

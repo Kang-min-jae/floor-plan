@@ -4,7 +4,7 @@
 //   job.plan (서버 결과) ─┬─▶ previewPlan(plan, draft) ─▶ 평면·속성 패널 (고칠 내용 미리보기)
 //                        └─▶ 3D (서버가 만든 glb — 적용해야 바뀐다)
 //   사용자가 고친 것 ─▶ draft ─(적용)─▶ POST /supplement ─▶ revision+1 ─▶ 폴링 ─▶ 새 job.plan·glb
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Checkbox, PanelSection, Segmented, SpecList, StageBar, TextField, cx, useToast } from "@design";
 import { ApiError, downloadName, fileUrl, supplement, type Job, type Plan } from "./api";
 import { PlanView, type PlanOverlay } from "./PlanView";
@@ -118,6 +118,37 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
   const isDone = (r: (typeof rows)[number]) => !r.checks.length && draft.resolved.includes(r.id);
   const shownRows = kind === "all" ? rows : rows.filter((r) => r.kind === kind);
   const left = rows.filter((r) => !isDone(r)).length;
+  // 확인할 것 차례로 넘기기 — 지금 보이는 종류(전체·벽·문·창)에서 아직 안 끝난 요소를 목록 순서(오류 먼저)대로.
+  // 맞춤법 검사기·코드 리뷰처럼 "다음"으로 하나씩 보고, 확인하면 다음 것으로 넘어간다. 키보드: N 다음 · P 이전
+  const queue = shownRows.filter((r) => !isDone(r)).map((r) => r.id);
+  const qPos = selected ? queue.indexOf(selected) : -1;
+  const step = (dir: 1 | -1, skip?: string) => {
+    const q = skip ? queue.filter((id) => id !== skip) : queue;
+    if (!q.length) return; // 마지막 것을 확인했으면 그대로 둔다(확인 완료 취소를 바로 누를 수 있게)
+    const from = skip ?? selected;
+    const i = from ? queue.indexOf(from) : -1;
+    if (i < 0) return setSelected(dir > 0 ? q[0] : q[q.length - 1]);
+    // queue에서 지금 자리 다음(이전)에 오는 것 중 q에 남은 첫 요소, 끝이면 처음으로 돌아간다
+    for (let k = 1; k <= queue.length; k++) {
+      const id = queue[(i + dir * k + queue.length * 2) % queue.length];
+      if (q.includes(id)) return setSelected(id);
+    }
+  };
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (document.querySelector("dialog[open], [role=dialog]")) return; // 도면 나누기 같은 창이 떠 있으면 그 창 차례
+      const k = e.key.toLowerCase();
+      if (k === "n") { e.preventDefault(); stepRef.current(1); }
+      else if (k === "p") { e.preventDefault(); stepRef.current(-1); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const planChecks = checkMap.get("plan") ?? [];
   const selChecks = selected ? checkMap.get(selected) ?? [] : [];
 
@@ -267,7 +298,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
             {selected ? (
               <>
                 {selChecks.length ? <CheckNotes checks={selChecks} className="mb-4" /> : null}
-                <Inspector key={selected} plan={plan} preview={preview} draft={draft} setDraft={setDraft} id={selected} onSelect={setSelected} />
+                <Inspector key={selected} plan={plan} preview={preview} draft={draft} setDraft={setDraft} id={selected} onSelect={setSelected} onResolved={(id) => step(1, id)} />
               </>
             ) : (
               <p className="text-body-sm text-ink-3">3D나 평면에서 벽·문·창을 누르면 여기서 값을 고칠 수 있어요.</p>
@@ -289,6 +320,23 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
                     value: v, label, count: (v === "all" ? rows : rows.filter((r) => r.kind === v)).length || undefined,
                   }))}
                 />
+                {/* 차례로 넘기기 */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-line py-2" role="group" aria-label="확인할 것 차례로 보기">
+                  {queue.length ? (
+                    <>
+                      <span className="text-body-sm text-ink-2">
+                        확인할 것 <span className="tabular-nums text-ink">{qPos >= 0 ? `${qPos + 1} / ${queue.length}` : `${queue.length}개`}</span>
+                      </span>
+                      <span className="ml-auto flex items-center gap-1">
+                        <Button size="sm" variant="text" onClick={() => step(-1)} aria-keyshortcuts="P">‹ 이전</Button>
+                        <Button size="sm" variant="secondary" onClick={() => step(1)} aria-keyshortcuts="N">{qPos >= 0 ? "다음 ›" : "처음부터 보기 ›"}</Button>
+                      </span>
+                      <span className="w-full text-label text-ink-3">키보드 N 다음 · P 이전 · 확인하면 다음 것으로 넘어가요</span>
+                    </>
+                  ) : (
+                    <span className="text-body-sm text-ink-2">이 종류는 모두 확인했어요.</span>
+                  )}
+                </div>
                 <ul className="divide-y divide-line">
                   {shownRows.map((r) => {
                     const done = isDone(r);
