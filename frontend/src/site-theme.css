@@ -124,3 +124,10 @@
   backdrop-filter: blur(16px) saturate(1.5);
   box-shadow: var(--glass-shadow);
 }
+
+/* 인식 중 화면: 올린 도면 위를 위아래로 훑는 선(Recognizing.tsx) — 진행률을 지어내지 않고 "일하는 중"만 보여 준다.
+ * 움직임 줄이기 설정이면 tokens.css의 전역 규칙이 한 번만 돌고 멈추게 한다. */
+@theme {
+  --animate-scan: scan 2.6s var(--ease-standard) infinite alternate;
+  @keyframes scan { from { top: 0% } to { top: 100% } }
+}
