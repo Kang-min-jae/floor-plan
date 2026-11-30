@@ -7,6 +7,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { Button, EmptyState, ProgressBar, SiteHeader, SpecList, Stepper, ToastProvider, cx } from "@design";
 import { ACCEPT, ApiError, MAX_UPLOAD_MB, errorText } from "./api";
 import { createJobRemembered } from "./history";
+import { loadSource } from "./sourceImages";
 import { useJob } from "./useJob";
 import { SAMPLE_FLOORS } from "./sampleBuilding";
 import { MAX_PLANS, buildingFromHash, buildingHash, defaultFloorHeight, siteFromHash, siteHash, type Building, type Site } from "./building";
@@ -178,9 +179,9 @@ function Shell() {
   } else if (job && job.result_revision !== null) {
     content = (
       <Workspace key={job.id} job={job} busy={busy} track={track} onRestart={restart}
-        onSplit={job.input.type === "image" ? () => {
-          // 원본 그림이 아직 브라우저에 있으면 바로, 없으면(새로 고침·다른 사람이 연 주소) 다시 고르게 한다
-          const f = uploaded.get(job.id);
+        onSplit={job.input.type === "image" ? async () => {
+          // 원본 그림이 브라우저에 있으면 바로(방금 올림 → 메모리, 전에 올림 → 이 브라우저 보관함), 없으면(다른 기기에서 연 주소) 다시 고르게 한다
+          const f = uploaded.get(job.id) ?? (await loadSource(job.id));
           if (f) setSplit({ file: f, regions: null, ask: false });
           else repick.current?.click();
         } : undefined}
