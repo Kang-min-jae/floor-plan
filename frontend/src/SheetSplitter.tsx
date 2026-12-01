@@ -14,11 +14,10 @@ type Props = {
   error?: string;
   progress?: string; // "2 / 3 올리는 중"
   onSplit: (parts: File[]) => void;
-  onWhole?: () => void; // 나누지 않고 그대로 올리기(올리기 전에 물어볼 때만)
   onClose: () => void;
 };
 
-export function SheetSplitter({ file, suggested, busy, error, progress, onSplit, onWhole, onClose }: Props) {
+export function SheetSplitter({ file, suggested, busy, error, progress, onSplit, onClose }: Props) {
   const [img, setImg] = useState<ImageBitmap | null>(null);
   const [regions, setRegions] = useState<Region[]>([]);
   const [sel, setSel] = useState<number | null>(null);
@@ -70,12 +69,13 @@ export function SheetSplitter({ file, suggested, busy, error, progress, onSplit,
       size="xl"
       dismissible={!busy}
       title="도면 나누기"
-      description={`평면마다 상자를 쳐 주세요(최대 ${MAX_PLANS}개). 상자 하나가 건물 하나로 세워져요. 같은 건물의 다른 층이면 올린 뒤에 끌어서 쌓을 수 있어요.`}
+      description={`찾은 평면을 모두 따로 올려서 평면마다 건물 하나로 세워요(최대 ${MAX_PLANS}개). 범례·표제란이 잡혔으면 상자를 지우고, 빠진 평면은 끌어서 그려 주세요. 같은 건물의 다른 층이면 올린 뒤에 끌어서 쌓을 수 있어요.`}
       actions={
         <>
-          {onWhole ? <Button variant="text" onClick={onWhole} disabled={busy}>나누지 않고 그대로 올리기</Button> : <Button variant="text" onClick={onClose} disabled={busy}>닫기</Button>}
+          {/* "나누지 않고 그대로 올리기"는 뺐다 — 백엔드는 한 장에서 가장 큰 평면 하나만 변환해서, 누르면 평면 하나만 올라갔다(2026-12-01) */}
+          <Button variant="text" onClick={onClose} disabled={busy}>닫기</Button>
           <Button onClick={split} loading={busy || cutting} disabledReason={!regions.length ? "상자를 하나 이상 그려 주세요" : undefined}>
-            {busy && progress ? progress : `${regions.length}개로 나눠 올리기`}
+            {busy && progress ? progress : regions.length > 1 ? `평면 ${regions.length}개 모두 올리기` : "이 평면 올리기"}
           </Button>
         </>
       }
