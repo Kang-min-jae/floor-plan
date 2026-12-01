@@ -13,14 +13,14 @@ const dir = mkdtempSync(join(tmpdir(), "autobim-test-"));
 // (전에는 URL.pathname을 썼는데 Windows에서 "/C:/…"가 돼 esbuild가 파일을 못 찾았다)
 await build({
   stdin: {
-    contents: `export * from "./checks"; export { findBlobs } from "./sheet"; export { stackOnto, unstack, siteLabels, decodeSite, siteHash } from "./building"; export { parseHistory, addItem, HISTORY_MAX } from "./history";`,
+    contents: `export * from "./checks"; export { findBlobs, findRegions } from "./sheet"; export { stackOnto, unstack, siteLabels, decodeSite, siteHash } from "./building"; export { parseHistory, addItem, HISTORY_MAX } from "./history";`,
     resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
     loader: "ts",
   },
   bundle: true, format: "esm", platform: "node", outfile: join(dir, "out.mjs"), logLevel: "error",
   define: { "import.meta.env": "{}" }, // api.ts가 읽는 Vite 환경 값 — 테스트에서는 비워 둔다
 });
-const { checkPlan, hasOtherPlans, findBlobs, stackOnto, unstack, siteLabels, decodeSite, siteHash, parseHistory, addItem, HISTORY_MAX } = await import(pathToFileURL(join(dir, "out.mjs")).href);
+const { checkPlan, hasOtherPlans, findBlobs, findRegions, stackOnto, unstack, siteLabels, decodeSite, siteHash, parseHistory, addItem, HISTORY_MAX } = await import(pathToFileURL(join(dir, "out.mjs")).href);
 
 // 8m × 5m 방 하나: 외벽 4개 + 문 1개 + 창 1개
 const wall = (id, x0, y0, x1, y1, o = {}) => ({ id, start: { x: x0, y: y0 }, end: { x: x1, y: y1 }, thickness: 200, height: 2400, kind: "exterior", confidence: 0.9, ...o });
@@ -83,6 +83,31 @@ test("도면 덩어리 찾기: 평면 3개 + 테두리 + 작은 글자 → 평�
   assert.equal(r.length, 3);
   assert.ok(r[0].x < r[1].x && r[0].y < 40 && r[1].y < 40 && r[2].y > 70, JSON.stringify(r));
   assert.equal(findBlobs(ink, W, H, 2).length, 2);
+});
+
+test("평면 2개 도면: 치수선·테두리로 이어져도 2개, 평면 1개짜리는 그대로 1개", () => {
+  const W = 320, H = 200;
+  const mk = () => new Uint8Array(W * H);
+  const box = (ink, x0, y0, x1, y1) => { for (let x = x0; x <= x1; x++) { ink[y0 * W + x] = ink[y1 * W + x] = 1; } for (let y = y0; y <= y1; y++) { ink[y * W + x0] = ink[y * W + x1] = 1; } };
+  const plan = (ink, x0, y0, x1, y1) => { box(ink, x0, y0, x1, y1); box(ink, x0 + 1, y0 + 1, x1 - 1, y1 - 1); const mx = (x0 + x1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) ink[y * W + mx] = 1; for (let x = x0; x <= mx; x++) ink[my * W + x] = 1; };
+  const hline = (ink, x0, x1, y) => { for (let x = x0; x <= x1; x++) ink[y * W + x] = 1; };
+  // 두 평면을 가로지르는 치수선 — 전에는 한 덩어리(1개)로 봤다
+  const a = mk(); plan(a, 20, 30, 145, 160); plan(a, 175, 30, 300, 160); hline(a, 20, 300, 175); hline(a, 20, 300, 18);
+  assert.equal(findBlobs(a, W, H, 4).length, 1, "옛 방식은 1개(재현)");
+  const ra = findRegions(a, W, H, 4);
+  assert.equal(ra.length, 2); assert.ok(ra[0].x < ra[1].x, "왼쪽부터 A·B");
+  // 종이 테두리 + 표제란 선 + 두 평면
+  const b = mk(); box(b, 2, 2, W - 3, H - 3); hline(b, 2, W - 3, 178); plan(b, 20, 25, 145, 160); plan(b, 175, 25, 300, 160);
+  assert.equal(findRegions(b, W, H, 4).length, 2);
+  // 큰 평면 + 작은 평면(큰 평면의 벽이 종이 높이의 80%가 넘는다 — 그 벽까지 지우면 안 된다)
+  const d = mk(); plan(d, 15, 20, 200, 185); plan(d, 225, 60, 305, 150);
+  assert.equal(findRegions(d, W, H, 4).length, 2);
+  // 평면 1개: 종이 폭의 80%를 차지하는 큰 평면 + 치수선 + 종이 테두리 → 나누면 안 된다
+  const one = mk(); box(one, 2, 2, W - 3, H - 3); plan(one, 30, 25, 290, 170); hline(one, 30, 290, 182); for (let x = 60; x < 290; x += 40) for (let y = 25; y <= 170; y++) one[y * W + x] = 1;
+  assert.equal(findRegions(one, W, H, 4).length, 1);
+  // 평면 1개 + 안쪽 큰 방(세로선 없는 넓은 띠)
+  const room = mk(); plan(room, 40, 30, 280, 170);
+  assert.equal(findRegions(room, W, H, 4).length, 1);
 });
 
 test("건물 쌓기·떼기: 층 이름과 건물 이름표", () => {

@@ -402,7 +402,10 @@ export function BuildingView({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.enabled = false;
-    controls.maxPolarAngle = Math.PI / 2 - 0.05;
+    // 가로(빙 돌기)는 제한 없이, 세로는 바로 위(0.05)부터 거의 옆(지평선 바로 위)까지 — 전에는 기본값이라 세로로 끌어도 조금밖에 안 움직였다
+    controls.minPolarAngle = 0.05;
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
+    controls.rotateSpeed = 0.9;
     controls.minDistance = span * 0.5;
     controls.maxDistance = span * 8;
     let camTween: { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; s: number; d: number } | null = null;
@@ -490,6 +493,15 @@ export function BuildingView({
     };
     const onLeave = () => { pointerIn = false; };
     const cv = renderer.domElement;
+    // 세우기 시연 중에 누르거나 휠을 굴리면 시연을 바로 끝내고 카메라를 넘긴다(전에는 시연이 끝날 때까지 돌릴 수 없었다).
+    // capture로 먼저 받아서 OrbitControls가 같은 끌기를 바로 회전으로 받게 한다
+    const skipIntro = () => {
+      if (introDone || loop) return;
+      t = T.end; dir = 1; hold = 0; introDone = true;
+      handOff();
+    };
+    cv.addEventListener("pointerdown", skipIntro, { capture: true });
+    cv.addEventListener("wheel", skipIntro, { capture: true, passive: true });
     cv.addEventListener("pointermove", onMove);
     cv.addEventListener("pointerdown", onDown);
     cv.addEventListener("pointerup", onUp);
@@ -832,6 +844,8 @@ export function BuildingView({
       window.removeEventListener("keydown", onKey);
       cv.removeEventListener("pointermove", onMove);
       cv.removeEventListener("pointerdown", onDown);
+      cv.removeEventListener("pointerdown", skipIntro, { capture: true });
+      cv.removeEventListener("wheel", skipIntro, { capture: true });
       cv.removeEventListener("pointerup", onUp);
       cv.removeEventListener("pointerleave", onLeave);
       controls.dispose();

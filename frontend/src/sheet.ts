@@ -13,9 +13,9 @@ export type Region = { x: number; y: number; w: number; h: number };
 export const REGION_NAMES = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
 /** 잉크 격자(1 = 잉크)에서 평면 후보 덩어리를 찾는다. 순수 함수 — 테스트하기 쉽게 그림 읽기와 나눴다. */
-export function findBlobs(ink: Uint8Array, W: number, H: number, max: number): Region[] {
+export function findBlobs(ink: Uint8Array, W: number, H: number, max: number, growRatio = 0.018): Region[] {
   // 부풀리기(가로 → 세로 창): 벽 선·치수선이 끊겨 있어도 한 평면이 한 덩어리가 되게
-  const r = Math.max(2, Math.round(Math.max(W, H) * 0.018));
+  const r = Math.max(2, Math.round(Math.max(W, H) * growRatio));
   const grow = (src: Uint8Array, horizontal: boolean) => {
     const out = new Uint8Array(W * H);
     const n = horizontal ? W : H, m = horizontal ? H : W;
@@ -70,6 +70,47 @@ export function findBlobs(ink: Uint8Array, W: number, H: number, max: number): R
     .map((b) => ({ x: Math.max(0, b.x0 - r), y: Math.max(0, b.y0 - r), w: Math.min(W, b.x1 + r + 1) - Math.max(0, b.x0 - r), h: Math.min(H, b.y1 + r + 1) - Math.max(0, b.y0 - r) }));
 }
 
+/** 종이를 거의 가로지르는 긴 직선(가로·세로)을 지운 사본. 여러 평면을 잇는 치수선·도면 테두리·표제란 선이 대부분 이것이다.
+ *  평면 하나의 벽은 보통 종이 폭의 이 비율보다 짧다(여백·치수 자리).
+ *  0.85: 실제 도면(평면 4개·2개 가로·2개 세로·1개)과 합성 경우를 모두 맞힌 값. 0.75면 세로로 긴 평면의 벽까지 지워
+ *  "큰 평면 + 작은 평면"이 1개가 됐고, 0.9면 두 평면을 잇는 치수선이 남아 다시 1개가 됐다(scripts/test-units.mjs) */
+export function removeLongLines(ink: Uint8Array, W: number, H: number, ratio = 0.85): Uint8Array {
+  const out = ink.slice();
+  const minX = Math.round(W * ratio), minY = Math.round(H * ratio);
+  for (let y = 0; y < H; y++) {
+    let x = 0;
+    while (x < W) {
+      if (!ink[y * W + x]) { x++; continue; }
+      let e = x; while (e < W && ink[y * W + e]) e++;
+      if (e - x >= minX) for (let k = x; k < e; k++) out[y * W + k] = 0;
+      x = e;
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let y = 0;
+    while (y < H) {
+      if (!ink[y * W + x]) { y++; continue; }
+      let e = y; while (e < H && ink[e * W + x]) e++;
+      if (e - y >= minY) for (let k = y; k < e; k++) out[k * W + x] = 0;
+      y = e;
+    }
+  }
+  return out;
+}
+
+/**
+ * 평면 후보 찾기 — 종이를 가로지르는 긴 직선(치수선·도면 테두리·표제란 선·화면 캡처의 검은 띠)을 먼저 지우고 찾는다.
+ * 왜: 그 선들이 평면들을 한 덩어리로 이어 붙이면, 종이만 한 덩어리가 "테두리"로 버려지고 남은 글자 덩어리(평면 이름)를
+ * 평면으로 골랐다(평면 4개 도면에서 제목 2개만 잡힘). 평면 2개 도면은 아예 1개로 보여 나누기가 안 떴다(2026-12-01).
+ * 지운 뒤에 아무것도 못 찾으면(선만 있는 그림 등) 지우기 전 그림으로 한 번 더 찾는다.
+ * 한계: 평면 사이 간격이 아주 좁으면(종이 긴 변의 약 4% 미만) 한 덩어리로 본다 — 사용자가 상자를 그려 나눈다.
+ *   (부풀리기를 줄이면 평면 하나가 여러 조각으로 갈려서 쓰지 않는다)
+ */
+export function findRegions(ink: Uint8Array, W: number, H: number, max: number): Region[] {
+  const r = findBlobs(removeLongLines(ink, W, H), W, H, max);
+  return r.length ? r : findBlobs(ink, W, H, max);
+}
+
 /** 올린 그림을 읽는다. 브라우저가 못 읽는 형식(TIFF 등)이면 null — 그때는 나누기 없이 그대로 올린다 */
 export async function readImage(file: File): Promise<ImageBitmap | null> {
   if (!/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) return null;
@@ -103,7 +144,7 @@ export function detectRegions(img: ImageBitmap, max: number): Region[] {
   const bg = hist.indexOf(Math.max(...hist)) * 16 + 8;
   const ink = new Uint8Array(W * H);
   for (let i = 0; i < W * H; i++) ink[i] = Math.abs(lum[i] - bg) > 56 ? 1 : 0;
-  return findBlobs(ink, W, H, max).map((b) => ({ x: Math.round(b.x / k), y: Math.round(b.y / k), w: Math.round(b.w / k), h: Math.round(b.h / k) }));
+  return findRegions(ink, W, H, max).map((b) => ({ x: Math.round(b.x / k), y: Math.round(b.y / k), w: Math.round(b.w / k), h: Math.round(b.h / k) }));
 }
 
 /** 사각형만큼 잘라 PNG 파일로 만든다(원본 해상도 그대로 — 축척이 평면마다 달라지지 않게) */
