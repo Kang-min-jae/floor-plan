@@ -9,7 +9,7 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Button, Select, cx } from "@design";
 import { errorText, type Job } from "./api";
-import { MAX_PLANS, renumber, siteLabels, stackOnto, unstack, type FloorModel, type FloorRef, type Site } from "./building";
+import { MAX_PLANS, placeOf, renumber, siteLabels, stackOnto, unstack, type FloorModel, type FloorRef, type Site } from "./building";
 import { BuildingPage } from "./BuildingPage";
 import { useJobs } from "./useJob";
 
@@ -155,7 +155,7 @@ function StackCard({ title, floors, jobs, others, dragging, target, canDrop, onD
       <div className="relative aspect-4/3 overflow-hidden stage-backdrop">
         {ready ? (
           <Suspense fallback={null}>
-            <BuildingView floors={models} className="absolute inset-0" compactLabels fit={1.15}
+            <BuildingView floors={models} place={floors.map(placeOf)} className="absolute inset-0" compactLabels fit={1.15}
               intro={anim !== "none"} introFrom={anim && anim !== "none" ? anim.from : 0} />
           </Suspense>
         ) : (

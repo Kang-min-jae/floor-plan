@@ -7,7 +7,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Dialog, Dropzone, PanelSection, Segmented, Select, SpecList, StageBar, TextField, cx } from "@design";
 import { ApiError, errorText, ACCEPT, MAX_UPLOAD_MB, fileUrl, downloadName, type Job } from "./api";
 import {
-  USE_LABEL, SLAB_MM, buildingHash, effectiveStairs, defaultFloorHeight, nextStairId, stairDims, stairRiseTread,
+  USE_LABEL, SLAB_MM, buildingHash, placeOf, effectiveStairs, defaultFloorHeight, nextStairId, stairDims, stairRiseTread,
   type Building, type FloorModel, type FloorRef, type Stair, type UseKey,
 } from "./building";
 import { LEVEL_LABEL, STAIR_STD, review, type Finding } from "./rules";
@@ -144,6 +144,7 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
                 <Suspense fallback={null}>
                   <BuildingView
                     floors={stableFloors}
+                    place={refs.map(placeOf)}
                     className="absolute inset-0"
                     compactLabels
                     shiftY={0.04} /* 넓은 화면에서 아래 도구 줄(StageBar)에 건물 밑동이 닿지 않게 조금 올린다 */
@@ -332,12 +333,45 @@ function FloorRow({ f, autoStairs, i, n, job, sample, onPatch, onMove, onRemove,
           trailing={<span className="text-label text-ink-3">m</span>} hint={`바닥판 ${SLAB_MM}mm 포함`} />
         <Button variant="secondary" size="sm" onClick={onDrawStair}>계단 {f.stairs.length ? `${f.stairs.length}개 · 고치기` : autoStairs ? `${autoStairs}개 확인하기` : "그리기"}</Button>
       </div>
+      {n > 1 ? <PlaceControls f={f} onPatch={onPatch} /> : null}
       <div className="mt-2 flex flex-wrap gap-x-4 text-label">
         {!sample ? <a href={`#job-${f.jobId}`} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">이 층 벽·문·창 고치기</a> : null}
         {dxf && job ? <a href={dxf} download={downloadName(job, "dxf")} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">.dxf 받기</a> : null}
         {!sample ? <button type="button" onClick={onRemove} className="text-danger underline-offset-4 hover:underline">층 빼기</button> : null}
       </div>
     </li>
+  );
+}
+
+/** 층 방향·위치 맞추기 — 층마다 따로 올린 도면은 방향·여백이 달라 쌓으면 어긋난다(2026-12-03).
+ *  끌기나 휠 없이 누르기만으로 맞추게 버튼으로 둔다(노트북 터치패드에서도). 위에서 본 방향 기준, 이동은 0.5m씩 */
+const STEP_MM = 500;
+function PlaceControls({ f, onPatch }: { f: FloorRef; onPatch: (p: Partial<FloorRef>) => void }) {
+  const p = placeOf(f);
+  const rotate = (d: number) => onPatch({ rot: placeOf({ rot: p.rot + d }).rot });
+  const move = (dx: number, dy: number) => onPatch({ dx: p.dx + dx, dy: p.dy + dy });
+  const btn = "grid h-8 min-w-8 place-items-center border border-line px-2 text-label text-ink-2 hover:bg-surface-2 hover:text-ink";
+  const m = (v: number) => (v / 1000).toFixed(1);
+  const changed = p.rot !== 0 || p.dx !== 0 || p.dy !== 0;
+  return (
+    <div className="mt-3" role="group" aria-label={`${f.name} 방향·위치 맞추기`}>
+      <p className="flex items-baseline justify-between gap-2 text-label text-ink-3">
+        <span>방향·위치 맞추기</span>
+        <span className="tabular-nums" aria-live="polite">회전 {p.rot}° · 이동 {m(p.dx)}, {m(p.dy)} m</span>
+      </p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        <button type="button" className={btn} onClick={() => rotate(90)} aria-label={`${f.name} 반시계 방향으로 90도 돌리기`}>↺ 90°</button>
+        <button type="button" className={btn} onClick={() => rotate(5)} aria-label={`${f.name} 반시계 방향으로 5도 돌리기`}>↺ 5°</button>
+        <button type="button" className={btn} onClick={() => rotate(-5)} aria-label={`${f.name} 시계 방향으로 5도 돌리기`}>↻ 5°</button>
+        <button type="button" className={btn} onClick={() => rotate(-90)} aria-label={`${f.name} 시계 방향으로 90도 돌리기`}>↻ 90°</button>
+        <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+        <button type="button" className={btn} onClick={() => move(-STEP_MM, 0)} aria-label={`${f.name} 왼쪽으로 0.5m`}>←</button>
+        <button type="button" className={btn} onClick={() => move(0, STEP_MM)} aria-label={`${f.name} 위쪽으로 0.5m`}>↑</button>
+        <button type="button" className={btn} onClick={() => move(0, -STEP_MM)} aria-label={`${f.name} 아래쪽으로 0.5m`}>↓</button>
+        <button type="button" className={btn} onClick={() => move(STEP_MM, 0)} aria-label={`${f.name} 오른쪽으로 0.5m`}>→</button>
+        {changed ? <button type="button" className="ml-1 text-label text-ink-3 underline-offset-4 hover:text-ink hover:underline" onClick={() => onPatch({ rot: 0, dx: 0, dy: 0 })}>처음대로</button> : null}
+      </div>
+    </div>
   );
 }
 
