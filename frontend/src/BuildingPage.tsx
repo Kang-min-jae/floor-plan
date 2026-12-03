@@ -24,6 +24,8 @@ import { ALL_LAYERS, LAYER_LABEL, type Layer } from "./BuildingView";
 import { PlanView } from "./PlanView";
 import { useJobs } from "./useJob";
 import { createJobRemembered } from "./history";
+import { checkPlan } from "./checks";
+import { rememberReturn } from "./navContext";
 
 const BuildingView = lazy(() => import("./BuildingView").then((m) => ({ default: m.BuildingView })));
 
@@ -68,6 +70,15 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
   const [selected, setSelected] = useState<string | null>(null);
   const [scanToken, setScanToken] = useState(0);
   const pickFile = useRef<HTMLInputElement>(null); // 샘플 화면의 "내 평면도 올리기"
+  // 층의 작업 화면으로 가기 — 작업 화면이 "← 건물로 돌아가기"와 이 건물의 용도를 쓸 수 있게 남긴다
+  const editFloor = (fi: number) => {
+    const f = refs[fi];
+    if (!f || sampleState) return;
+    rememberReturn({ jobIds: refs.map((x) => x.jobId), hash: location.hash, use });
+    location.hash = `#job-${f.jobId}`;
+  };
+  // 인식 오류(객체별 점검) — 작업 화면과 같은 검사를 층마다. 위험 검토와 달리 "도면을 잘못 읽은 것"이라 작업 화면에서 고친다
+  const recog = floors.map((f) => checkPlan(f.plan));
   const [drawFloor, setDrawFloor] = useState<number | null>(null);
   const [stairSel, setStairSel] = useState<string | null>(null);
   // 계단 그리기 창의 되돌리기: 바꾸기 직전의 계단 목록(주소에 저장되는 원래 값)을 차례로 쌓는다.
@@ -121,6 +132,8 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
           {back ? <button type="button" onClick={back.onClick} className="mb-3 block text-label text-ink-3 underline-offset-4 hover:text-ink hover:underline">← {back.label}</button> : null}
           <p className="eyebrow mb-2">{sampleState ? "샘플 건물" : "내 건물"} · <span className="tabular-nums">{refs.length}</span>개 층</p>
           <h1 className="font-display text-display-sm tracking-display">{sampleState ? "샘플 주택" : title ?? "건물 보기"}</h1>
+          {/* 이 화면이 무엇인지 한 줄 — 작업 화면(한 층 고치기)과 역할이 다르다 */}
+          <p className="mt-1 text-body-sm text-ink-3">층을 쌓아 건물 전체를 보고 계단·위험을 검토하는 화면 · 3D는 화면에서 그린 미리보기예요(받는 파일은 층마다 작업 화면에서)</p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-48">
@@ -131,6 +144,11 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
               options={(Object.keys(USE_LABEL) as UseKey[]).map((k) => ({ value: k, label: USE_LABEL[k] }))}
             />
           </div>
+          {!sampleState && refs.length ? (() => {
+            // 들여다보는 층(없으면 1층)의 작업 화면으로 — 돌아올 곳을 남겨 둔다
+            const fi = focus ?? 0;
+            return <Button variant="secondary" onClick={() => editFloor(fi)}>← {refs[fi]?.name ?? "1F"} 벽·문·창 고치기</Button>;
+          })() : null}
           <Button onClick={() => setScanToken((n) => n + 1)} disabledReason={!ready ? "층을 불러오는 중이에요" : undefined}>위험 검토</Button>
           {/* 샘플을 보다가 바로 내 도면으로 — 아래 층 목록 끝의 올리기 영역과 같은 일 */}
           {sampleState && upload ? (
@@ -261,14 +279,47 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
             </p>
           </PanelSection>
 
-          <PanelSection n="02" title="층" meta={<><span className="tabular-nums">{refs.length}</span>개</>}>
+          <PanelSection n="02" title="인식 오류" meta={ready ? <><span className="tabular-nums">{recog.reduce((a, c) => a + c.filter((x) => x.level === "error").length, 0)}</span>개 오류 · 층별</> : undefined}>
+            {ready ? (
+              <ul className="divide-y divide-line border-y border-line" aria-label="층별 인식 오류">
+                {floors.map((f, fi) => {
+                  const cs = recog[fi] ?? [];
+                  const err = cs.filter((c) => c.level === "error"), warn = cs.filter((c) => c.level === "warn");
+                  return (
+                    <li key={`${f.jobId}-${fi}`} className="py-3">
+                      <p className="flex items-baseline justify-between gap-2">
+                        <span className="text-body-sm font-semibold text-ink">{f.name}</span>
+                        <span className="text-label tabular-nums">
+                          {cs.length ? <><span className={err.length ? "font-medium text-danger" : "text-ink-3"}>오류 {err.length}</span><span className="text-ink-3"> · 확인 {warn.length}</span></> : <span className="text-ink-3">문제 없음</span>}
+                        </span>
+                      </p>
+                      {cs.length ? (
+                        <ul className="mt-1 space-y-0.5">
+                          {[...err, ...warn].slice(0, 3).map((c, k) => (
+                            <li key={k} className="text-label text-ink-2"><span className={c.level === "error" ? "text-danger" : "text-ink-3"}>{c.title}</span><span className="text-ink-3"> · {c.id === "plan" ? "도면 전체" : c.id}</span></li>
+                          ))}
+                          {cs.length > 3 ? <li className="text-label text-ink-3">외 {cs.length - 3}개</li> : null}
+                        </ul>
+                      ) : null}
+                      {cs.length && !sampleState ? (
+                        <button type="button" onClick={() => editFloor(fi)} className="mt-1.5 text-label text-ink-2 underline underline-offset-4 hover:text-ink">이 층 고치러 가기 →</button>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p className="text-body-sm text-ink-3">층을 불러오는 중…</p>}
+            <p className="mt-2 text-label text-ink-3">도면을 잘못 읽은 것(벽 밖으로 나간 문, 겹친 벽, 안 붙은 벽 등)이에요. 위 위험 검토와 달리 작업 화면에서 값을 고쳐 다시 만들어요.</p>
+          </PanelSection>
+
+          <PanelSection n="03" title="층" meta={<><span className="tabular-nums">{refs.length}</span>개</>}>
             <ul className="border-t border-line">
               {refs.map((f, i) => (
                 <FloorRow key={`${f.jobId}-${i}`} f={f} autoStairs={floors[i]?.stairs.filter((x) => "auto" in x && x.auto).length ?? 0} i={i} n={refs.length} job={sampleState ? null : jobs[f.jobId]} sample={!!sampleState}
                   onPatch={(p) => setFloor(i, p)}
                   onMove={(d) => { const a = [...refs]; [a[i], a[i + d]] = [a[i + d], a[i]]; update({ floors: a.map((x, k) => ({ ...x, name: `${k + 1}F` })) }); }}
                   onRemove={() => update({ floors: refs.filter((_, k) => k !== i).map((x, k) => ({ ...x, name: `${k + 1}F` })) })}
-                  onDrawStair={() => openStairs(i)} />
+                  onDrawStair={() => openStairs(i)} onEdit={() => editFloor(i)} />
               ))}
             </ul>
             {!sampleState ? <AddFloor onAdded={(job) => update({ floors: [...refs, { jobId: job.id, name: `${refs.length + 1}F`, heightMm: 2900, stairs: [] }] })} /> : null}
@@ -310,9 +361,10 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
   );
 }
 
-function FloorRow({ f, autoStairs, i, n, job, sample, onPatch, onMove, onRemove, onDrawStair }: {
+function FloorRow({ f, autoStairs, i, n, job, sample, onPatch, onMove, onRemove, onDrawStair, onEdit }: {
   f: FloorRef; autoStairs: number; i: number; n: number; job: Job | null | undefined; sample: boolean;
   onPatch: (p: Partial<FloorRef>) => void; onMove: (d: -1 | 1) => void; onRemove: () => void; onDrawStair: () => void;
+  onEdit?: () => void; // 이 층 작업 화면으로(돌아올 곳을 남김)
 }) {
   const [h, setH] = useState(String(f.heightMm / 1000));
   useEffect(() => setH(String(f.heightMm / 1000)), [f.heightMm]);
@@ -343,7 +395,7 @@ function FloorRow({ f, autoStairs, i, n, job, sample, onPatch, onMove, onRemove,
       </div>
       {n > 1 ? <PlaceControls f={f} onPatch={onPatch} /> : null}
       <div className="mt-2 flex flex-wrap gap-x-4 text-label">
-        {!sample ? <a href={`#job-${f.jobId}`} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">이 층 벽·문·창 고치기</a> : null}
+        {!sample && onEdit ? <button type="button" onClick={onEdit} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">이 층 벽·문·창 고치기</button> : null}
         {dxf && job ? <a href={dxf} download={downloadName(job, "dxf")} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">.dxf 받기</a> : null}
         {!sample ? <button type="button" onClick={onRemove} className="text-danger underline-offset-4 hover:underline">층 빼기</button> : null}
       </div>
