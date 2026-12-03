@@ -23,6 +23,8 @@ export type Stair = {
   y1: number;
   steps: number;
   dir: "x+" | "x-" | "y+" | "y-"; // 올라가는 쪽
+  /** 공동주택에서만 의미: 공용 계단(계단실, 기본) / 세대 내 계단(복층). 주택건설기준 제16조가 둘을 다르게 정한다 */
+  kind?: "shared" | "private";
 };
 
 export type FloorRef = {
@@ -31,7 +33,18 @@ export type FloorRef = {
   heightMm: number; // 층고(바닥 위 ~ 다음 층 바닥 위)
   note?: string; // "거실 · 현관" 같은 짧은 메모
   stairs: Stair[];
+  /** 쌓을 때 맞추기 — 층마다 따로 올린 도면은 방향·여백이 달라 그대로 쌓으면 어긋난다. 사용자가 버튼으로 맞춘다.
+   *  rot: 위에서 볼 때 시계 반대 방향 각도(도), dx·dy: 평면 기준 이동(mm, y = 위쪽/북쪽). 없으면 0 */
+  rot?: number;
+  dx?: number;
+  dy?: number;
 };
+
+/** 층 맞추기 값(없으면 0). 각도는 -180~180으로 */
+export function placeOf(f: Pick<FloorRef, "rot" | "dx" | "dy">) {
+  const r = (((f.rot ?? 0) % 360) + 540) % 360 - 180;
+  return { rot: Object.is(r, -0) ? 0 : r, dx: f.dx ?? 0, dy: f.dy ?? 0 };
+}
 
 export type Building = { use: UseKey; floors: FloorRef[] };
 
@@ -64,10 +77,12 @@ const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 const DIRS: Stair["dir"][] = ["x+", "x-", "y+", "y-"];
 const stairOk = (s: Stair) =>
   !!s && typeof s.id === "string" && num(s.x0) && num(s.y0) && num(s.x1) && num(s.y1) &&
-  Number.isInteger(s.steps) && s.steps >= 2 && s.steps <= 200 && DIRS.includes(s.dir);
+  Number.isInteger(s.steps) && s.steps >= 2 && s.steps <= 200 && DIRS.includes(s.dir) &&
+  (s.kind === undefined || s.kind === "shared" || s.kind === "private");
 const floorOk = (f: FloorRef) =>
   !!f && typeof f.jobId === "string" && /^[0-9a-f]{32}$/.test(f.jobId) && typeof f.name === "string" &&
-  num(f.heightMm) && f.heightMm > 1000 && f.heightMm < 20000 && Array.isArray(f.stairs) && f.stairs.every(stairOk);
+  num(f.heightMm) && f.heightMm > 1000 && f.heightMm < 20000 && Array.isArray(f.stairs) && f.stairs.every(stairOk) &&
+  [f.rot, f.dx, f.dy].every((v) => v === undefined || (num(v) && Math.abs(v as number) <= 1e6));
 
 export const encodeBuilding = (b: Building) => enc(b);
 export function decodeBuilding(code: string): Building | null {

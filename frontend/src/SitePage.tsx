@@ -9,7 +9,7 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Button, Select, cx } from "@design";
 import { errorText, type Job } from "./api";
-import { MAX_PLANS, renumber, siteLabels, stackOnto, unstack, type FloorModel, type FloorRef, type Site } from "./building";
+import { MAX_PLANS, placeOf, renumber, siteLabels, stackOnto, unstack, type FloorModel, type FloorRef, type Site } from "./building";
 import { BuildingPage } from "./BuildingPage";
 import { useJobs } from "./useJob";
 
@@ -23,6 +23,11 @@ export function SitePage({ site, onChange }: { site: Site; onChange: (s: Site) =
   const [dragging, setDragging] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [said, setSaid] = useState(""); // 화면낭독기에 알릴 말(쌓았어요 · 떼었어요)
+  // 카드마다 다시 세우는 방법(카드 key = 층 작업 ID들). 쌓으면 올린 층만 세우고(from = 원래 아래 건물의 층 수),
+  // 떼어 내거나 순서를 바꾸면 움직임 없이 바로 보여 준다. 처음 열 때는 전부 세운다(기록 없음).
+  // 전에는 쌓거나 뗄 때마다 바뀐 건물 전체가 처음부터 다시 세워졌다(2026-12-03)
+  const [anim, setAnim] = useState<Record<string, { from: number } | "none">>({});
+  const keyOf = (fl: FloorRef[]) => fl.map((f) => f.jobId).join("+");
 
   const labels = siteLabels(site);
   const name = (i: number) => `건물 ${labels[i]}`;
@@ -30,6 +35,7 @@ export function SitePage({ site, onChange }: { site: Site; onChange: (s: Site) =
     if (from === to) return;
     const next = stackOnto(site, from, to);
     const at = to > from ? to - 1 : to; // from이 빠지면서 번호가 당겨진다
+    setAnim((a) => ({ ...a, [keyOf(next.stacks[at])]: { from: site.stacks[to].length } }));
     setSaid(`${name(to)} 위에 ${name(from)}의 층을 올렸어요. 이제 ${next.stacks[at].length}개 층이에요.`);
     onChange(next);
   };
@@ -81,12 +87,19 @@ export function SitePage({ site, onChange }: { site: Site; onChange: (s: Site) =
             onOver={(on) => setOver(on ? i : over === i ? null : over)}
             onDrop={(from) => { setDragging(null); setOver(null); stack(from, i); }}
             index={i}
+            anim={anim[keyOf(floors)]}
             onStackOnto={(to) => stack(i, to)}
             onOpen={() => setOpen(i)}
-            onUnstack={(fi) => { setSaid(`${floors[fi].name}을 떼어 따로 세웠어요.`); onChange(unstack(site, i, fi)); }}
+            onUnstack={(fi) => {
+              setSaid(`${floors[fi].name}을 떼어 따로 세웠어요.`);
+              const next = unstack(site, i, fi);
+              setAnim((a) => ({ ...a, [keyOf(next.stacks[i])]: "none", [keyOf(next.stacks[next.stacks.length - 1])]: "none" }));
+              onChange(next);
+            }}
             onMove={(fi, d) => {
               const a = [...floors];
               [a[fi], a[fi + d]] = [a[fi + d], a[fi]];
+              setAnim((m) => ({ ...m, [keyOf(a)]: "none" })); // 층 순서만 바뀐 것 — 다시 세우지 않는다
               onChange({ ...site, stacks: site.stacks.map((st, k) => (k === i ? renumber(a) : st)) });
             }}
           />
@@ -99,8 +112,9 @@ export function SitePage({ site, onChange }: { site: Site; onChange: (s: Site) =
   );
 }
 
-function StackCard({ title, floors, jobs, others, dragging, target, canDrop, onDragStart, onDragEnd, onOver, onDrop, index, onStackOnto, onOpen, onUnstack, onMove }: {
+function StackCard({ title, floors, jobs, others, dragging, target, canDrop, onDragStart, onDragEnd, onOver, onDrop, index, anim, onStackOnto, onOpen, onUnstack, onMove }: {
   title: string; floors: FloorRef[]; jobs: Record<string, Job | null>; others: { value: string; label: string }[];
+  anim?: { from: number } | "none"; // 처음 세우기를 어떻게 할지(쌓기: 올린 층만 · 떼기: 없음 · 없으면 전부)
   dragging: boolean; target: boolean; canDrop: boolean; index: number;
   onDragStart: () => void; onDragEnd: () => void; onOver: (on: boolean) => void; onDrop: (from: number) => void;
   onStackOnto: (to: number) => void; onOpen: () => void; onUnstack: (fi: number) => void; onMove: (fi: number, d: -1 | 1) => void;
@@ -141,7 +155,8 @@ function StackCard({ title, floors, jobs, others, dragging, target, canDrop, onD
       <div className="relative aspect-4/3 overflow-hidden stage-backdrop">
         {ready ? (
           <Suspense fallback={null}>
-            <BuildingView floors={models} className="absolute inset-0" compactLabels fit={1.15} />
+            <BuildingView floors={models} place={floors.map(placeOf)} className="absolute inset-0" compactLabels fit={1.15}
+              intro={anim !== "none"} introFrom={anim && anim !== "none" ? anim.from : 0} />
           </Suspense>
         ) : (
           <p className="grid size-full place-items-center px-6 text-center text-body-sm text-ink-3">

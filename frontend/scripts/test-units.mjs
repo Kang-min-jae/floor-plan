@@ -13,14 +13,14 @@ const dir = mkdtempSync(join(tmpdir(), "autobim-test-"));
 // (전에는 URL.pathname을 썼는데 Windows에서 "/C:/…"가 돼 esbuild가 파일을 못 찾았다)
 await build({
   stdin: {
-    contents: `export * from "./checks"; export { findBlobs, findRegions } from "./sheet"; export { stackOnto, unstack, siteLabels, decodeSite, siteHash } from "./building"; export { parseHistory, addItem, HISTORY_MAX } from "./history";`,
+    contents: `export * from "./checks"; export { findBlobs, findRegions } from "./sheet"; export { stackOnto, unstack, siteLabels, decodeSite, siteHash } from "./building"; export { parseHistory, addItem, HISTORY_MAX } from "./history"; export { review } from "./rules";`,
     resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
     loader: "ts",
   },
   bundle: true, format: "esm", platform: "node", outfile: join(dir, "out.mjs"), logLevel: "error",
   define: { "import.meta.env": "{}" }, // api.ts가 읽는 Vite 환경 값 — 테스트에서는 비워 둔다
 });
-const { checkPlan, hasOtherPlans, findBlobs, findRegions, stackOnto, unstack, siteLabels, decodeSite, siteHash, parseHistory, addItem, HISTORY_MAX } = await import(pathToFileURL(join(dir, "out.mjs")).href);
+const { checkPlan, hasOtherPlans, findBlobs, findRegions, stackOnto, unstack, siteLabels, decodeSite, siteHash, parseHistory, addItem, HISTORY_MAX, review } = await import(pathToFileURL(join(dir, "out.mjs")).href);
 
 // 8m × 5m 방 하나: 외벽 4개 + 문 1개 + 창 1개
 const wall = (id, x0, y0, x1, y1, o = {}) => ({ id, start: { x: x0, y: y0 }, end: { x: x1, y: y1 }, thickness: 200, height: 2400, kind: "exterior", confidence: 0.9, ...o });
@@ -143,4 +143,38 @@ test("내 기록: 깨진 값은 버리고, 같은 작업은 앞으로, 최대 �
   assert.equal(next.length, HISTORY_MAX);
   assert.equal(next[0].jobId, b.jobId);
   assert.ok(!next.some((x) => x.jobId === many[HISTORY_MAX - 1].jobId), "가장 오래된 것이 빠진다");
+});
+
+test("위험 검토: 용도·연면적·계단 종류에 따라 법규/통상 기준이 갈린다", () => {
+  // 가로 W m × 세로 H m 바깥 벽만 있는 층 + 계단 하나(폭 sw m, 길이 4m, 단 수 n)
+  const fl = (Wm, Hm, stairs = [], heightMm = 2900) => ({
+    jobId: "a".repeat(32), name: "1F", heightMm, index: 0, stairs,
+    plan: { ...room(), walls: [wall("w1", 0, 0, Wm * 1000, 0), wall("w2", Wm * 1000, 0, Wm * 1000, Hm * 1000), wall("w3", Wm * 1000, Hm * 1000, 0, Hm * 1000), wall("w4", 0, Hm * 1000, 0, 0)], openings: [] },
+  });
+  const st = (sw, n = 17, kind) => ({ id: "s1", x0: 0, y0: 0, x1: 4000, y1: sw * 1000, steps: n, dir: "x+", ...(kind ? { kind } : {}) });
+  const pick = (fs, title) => fs.filter((f) => f.elementId === "s1" && f.title === title).map((f) => f.level);
+
+  // 단독주택 작은 집(층당 8×5 → 연면적 약 2×41㎡): 폭 0.7m → 법규 아님(200㎡ 이하), 통상 75cm만
+  const small = review([fl(8, 5, [st(0.7)]), fl(8, 5)], "house");
+  assert.deepEqual(pick(small, "계단 폭 부족"), []);
+  assert.deepEqual(pick(small, "계단 폭 좁음"), ["common"]);
+  // 근린생활시설 작은 건물: 폭 0.5m → 60cm 미달이지만 200㎡ 이하라 통상(참고)
+  assert.deepEqual(pick(review([fl(8, 5, [st(0.5)]), fl(8, 5)], "neighborhood"), "계단 폭 부족"), ["common"]);
+  // 큰 단독주택(층당 12×10, 3층 → 연면적 약 380㎡): 1층 계단의 위층 거실 합계 ≥200㎡ → 120cm가 법규. 위층 전부를 더한다(바로 위층 하나만이면 126㎡라 60cm였다)
+  const big = review([fl(12, 10, [st(0.9)]), fl(12, 10), fl(12, 10)], "house");
+  assert.deepEqual(pick(big, "계단 폭 부족"), ["law"]);
+  assert.ok(big.find((f) => f.elementId === "s1" && f.title === "계단 폭 부족").standard.startsWith("1.20"));
+  // 층고 3.2m 계단참: 큰 건물이면 법규, 작은 건물이면 통상
+  assert.deepEqual(pick(review([fl(12, 10, [st(1.3, 18)], 3200), fl(12, 10), fl(12, 10)], "other"), "계단참 필요"), ["law"]);
+  assert.deepEqual(pick(review([fl(8, 5, [st(1.3, 18)], 3200)], "other"), "계단참 필요"), ["common"]);
+
+  // 공동주택: 공용 계단 폭 1.0m → 법규 위반(120cm), 세대 내 계단 폭 1.0m → 통과(75cm)
+  assert.deepEqual(pick(review([fl(8, 5, [st(1.0)])], "apartment"), "계단 폭 부족"), ["law"]);
+  assert.deepEqual(pick(review([fl(8, 5, [st(1.0, 17, "private")])], "apartment"), "계단 폭 부족"), []);
+  // 단높이 2900/16 ≈ 181mm: 공용(18cm 이하) 위반, 세대 내(20cm 이하) 통과
+  assert.deepEqual(pick(review([fl(8, 5, [st(1.3, 16)])], "apartment"), "계단 단높이 초과"), ["law"]);
+  assert.deepEqual(pick(review([fl(8, 5, [st(1.0, 16, "private")])], "apartment"), "계단 단높이 초과"), []);
+  // 계단참: 공용은 2m 넘으면 법규, 세대 내는 의무에서 제외(층고 2.9m → 없음)
+  assert.deepEqual(pick(review([fl(8, 5, [st(1.3)])], "apartment"), "계단참 필요"), ["law"]);
+  assert.deepEqual(pick(review([fl(8, 5, [st(1.0, 17, "private")])], "apartment"), "계단참 필요"), []);
 });

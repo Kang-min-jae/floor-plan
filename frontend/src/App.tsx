@@ -157,7 +157,7 @@ function Shell() {
   } else if (!jobId && page === "sample") {
     content = (
       <Suspense fallback={null}>
-        <BuildingPage sample={SAMPLE_FLOORS} />
+        <BuildingPage sample={SAMPLE_FLOORS} upload={{ onFile, busy: uploading, error: uploadErr }} />
       </Suspense>
     );
   } else if (!jobId && page === "history") {
