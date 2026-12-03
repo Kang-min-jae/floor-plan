@@ -11,6 +11,14 @@ import {
   type Building, type FloorModel, type FloorRef, type Stair, type UseKey,
 } from "./building";
 import { LEVEL_LABEL, STAIR_STD, review, type Finding } from "./rules";
+
+/** 위험 목록 아래 계단 기준 안내 — rules.ts review와 같은 내용을 사람 말로 */
+const STAIR_NOTE: Record<UseKey, string> = {
+  apartment: "계단 기준(공동주택, 주택건설기준 제16조): 공용 계단 폭 120cm·단높이 18cm 이하·단너비 26cm 이상·2m마다 계단참 / 세대 내 계단 폭 75cm·단높이 20cm 이하·단너비 24cm 이상.",
+  house: "계단 기준(단독주택): 연면적 200㎡를 넘으면 피난·방화규칙 제15조(폭 60cm, 위층 거실 합계 200㎡ 이상이면 120cm, 3m마다 계단참). 단높이 20cm·단너비 24cm·폭 75cm는 통상 기준.",
+  neighborhood: "계단 기준(근린생활시설): 연면적 200㎡를 넘으면 피난·방화규칙 제15조(폭 60cm, 위층 거실 합계 200㎡ 이상이면 120cm, 3m마다 계단참). 단높이·단너비는 법령 수치가 없어 통상 기준.",
+  other: "계단 기준(기타): 연면적 200㎡를 넘으면 피난·방화규칙 제15조(폭 60cm, 위층 거실 합계 200㎡ 이상이면 120cm, 3m마다 계단참). 단높이·단너비는 통상 기준.",
+};
 import { RISK_PIN, elementLabel, groupFindings, sortFindings } from "./riskPin";
 import { ALL_LAYERS, LAYER_LABEL, type Layer } from "./BuildingView";
 import { PlanView } from "./PlanView";
@@ -249,7 +257,7 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
               <p className="text-body-sm text-ink-3">기준에 못 미치는 곳을 찾지 못했어요.</p>
             )}
             <p className="mt-3 text-caption text-ink-3">
-              참고용 검토예요. 법률 자문이 아니고, 법령은 바뀔 수 있으니 국가법령정보센터 원문으로 확인해 주세요. 계단 기준({USE_LABEL[use]}): 폭 {STAIR_STD[use].width / 10}cm 이상 · 단높이 {STAIR_STD[use].riser / 10}cm 이하 · 단너비 {STAIR_STD[use].tread / 10}cm 이상.
+              참고용 검토예요. 법률 자문이 아니고, 법령은 바뀔 수 있으니 국가법령정보센터 원문으로 확인해 주세요. {STAIR_NOTE[use]}
             </p>
           </PanelSection>
 
@@ -495,7 +503,12 @@ function StairEditor({ floor, risky, selected, setSelected, onChange, onClose, u
                   { label: "단너비", value: Math.round(stairRiseTread(st, floor.heightMm).tread), unit: "mm" },
                 ]} />
                 <StepsField key={st.id} value={st.steps} onCommit={(v) => set({ steps: v })}
-                  hint={`${USE_LABEL[use]} 기준 단높이 ${std.riser}mm 이하 → ${Math.ceil(floor.heightMm / std.riser)}단 이상`} />
+                  hint={(() => { const r = use === "apartment" && st.kind === "private" ? 200 : std.riser; return `${USE_LABEL[use]}${use === "apartment" ? (st.kind === "private" ? " 세대 내 계단" : " 공용 계단") : ""} 기준 단높이 ${r}mm 이하 → ${Math.ceil(floor.heightMm / r)}단 이상`; })()} />
+                {use === "apartment" ? (
+                  <Select label="계단 종류" value={st.kind ?? "shared"} onChange={(e) => set({ kind: e.target.value as Stair["kind"] })}
+                    hint="공동주택은 공용 계단과 세대 내 계단의 기준이 달라요(주택건설기준 제16조)"
+                    options={[{ value: "shared", label: "공용 계단(계단실) — 폭 1.2m · 단높이 18cm" }, { value: "private", label: "세대 내 계단(복층) — 폭 0.75m · 단높이 20cm" }]} />
+                ) : null}
                 <Select label="오르는 방향" value={st.dir} onChange={(e) => set({ dir: e.target.value as Stair["dir"] })}
                   options={[{ value: "x+", label: "오른쪽으로" }, { value: "x-", label: "왼쪽으로" }, { value: "y+", label: "위쪽으로" }, { value: "y-", label: "아래쪽으로" }]} />
                 {[...byKey.values()].filter((f) => f.floor === floor.index && f.elementId === st.id).map((f, i) => (
