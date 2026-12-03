@@ -4,7 +4,7 @@
 //   샘플(#sample): 코드에 들어 있는 3층 샘플. 서버 없이 바로 시연.
 //   내 건물(#b=…): 층마다 올린 도면의 작업 ID + 층고·계단·용도. 주소에 다 들어 있어 새로 고쳐도 남는다.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Checkbox, Dialog, PanelSection, Segmented, Select, SpecList, StageBar, TextField, cx } from "@design";
+import { Button, Checkbox, Dialog, Dropzone, PanelSection, Segmented, Select, SpecList, StageBar, TextField, cx } from "@design";
 import { ApiError, errorText, ACCEPT, MAX_UPLOAD_MB, fileUrl, downloadName, type Job } from "./api";
 import {
   USE_LABEL, SLAB_MM, buildingHash, effectiveStairs, defaultFloorHeight, nextStairId, stairDims, stairRiseTread,
@@ -23,9 +23,11 @@ type Props = {
   sample?: FloorModel[]; building?: Building; onChange?: (b: Building) => void;
   title?: string; // 도면 한 장에서 나온 건물이면 "건물 A"
   back?: { label: string; onClick: () => void }; // 건물 모두 보기로 돌아가기(SitePage)
+  /** 샘플 건물 화면에서 내 도면 올리기 — 첫 화면의 올리기와 같은 길(평면이 여러 개면 나누기 창 → 작업·건물 화면) */
+  upload?: { onFile: (f: File) => void; busy: boolean; error?: string };
 };
 
-export function BuildingPage({ sample, building, onChange, title, back }: Props) {
+export function BuildingPage({ sample, building, onChange, title, back, upload }: Props) {
   // 샘플은 화면 안에서만 고친다(주소에 안 남음)
   const [sampleState, setSampleState] = useState<{ use: UseKey; floors: FloorModel[] } | null>(sample ? { use: "apartment", floors: sample } : null);
   const jobs = useJobs(building?.floors.map((f) => f.jobId) ?? []);
@@ -57,6 +59,7 @@ export function BuildingPage({ sample, building, onChange, title, back }: Props)
   const [focus, setFocus] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [scanToken, setScanToken] = useState(0);
+  const pickFile = useRef<HTMLInputElement>(null); // 샘플 화면의 "내 평면도 올리기"
   const [drawFloor, setDrawFloor] = useState<number | null>(null);
   const [stairSel, setStairSel] = useState<string | null>(null);
   // 계단 그리기 창의 되돌리기: 바꾸기 직전의 계단 목록(주소에 저장되는 원래 값)을 차례로 쌓는다.
@@ -121,6 +124,14 @@ export function BuildingPage({ sample, building, onChange, title, back }: Props)
             />
           </div>
           <Button onClick={() => setScanToken((n) => n + 1)} disabledReason={!ready ? "층을 불러오는 중이에요" : undefined}>위험 검토</Button>
+          {/* 샘플을 보다가 바로 내 도면으로 — 아래 층 목록 끝의 올리기 영역과 같은 일 */}
+          {sampleState && upload ? (
+            <>
+              <Button variant="secondary" loading={upload.busy} onClick={() => pickFile.current?.click()}>내 평면도 올리기</Button>
+              <input ref={pickFile} type="file" accept={ACCEPT} className="sr-only" tabIndex={-1} aria-hidden
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload.onFile(f); }} />
+            </>
+          ) : null}
         </div>
       </header>
 
@@ -252,6 +263,18 @@ export function BuildingPage({ sample, building, onChange, title, back }: Props)
               ))}
             </ul>
             {!sampleState ? <AddFloor onAdded={(job) => update({ floors: [...refs, { jobId: job.id, name: `${refs.length + 1}F`, heightMm: 2900, stairs: [] }] })} /> : null}
+            {/* 샘플 건물에는 위층을 붙일 수 없어서(샘플 층은 작업이 아니다) 내 도면으로 새로 시작하는 길을 둔다 */}
+            {sampleState && upload ? (
+              <Dropzone
+                className="mt-4"
+                onFile={upload.onFile}
+                accept={ACCEPT}
+                title="내 평면도로 해 보기"
+                hint={`이미지·DXF, ${MAX_UPLOAD_MB}MB까지 · 평면이 여러 개면 나눠서 모두 올려요`}
+                busy={upload.busy}
+                error={upload.error}
+              />
+            ) : null}
           </PanelSection>
         </aside>
       </div>

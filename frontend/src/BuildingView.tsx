@@ -27,6 +27,8 @@ type Props = {
   floors: FloorModel[];
   className?: string;
   intro?: boolean; // 처음 세우는 움직임
+  /** 이 층부터만 세운다(아래층은 이미 서 있는 채로 시작). 다른 건물 위에 올렸을 때 올린 층만 다시 세우려고 — 0이면 처음부터 전부 */
+  introFrom?: number;
   loop?: boolean; // 펼친 뒤 잠시 보여 주고 되감아 반복 (기본 끔 — DESIGN 8장: 혼자 반복하는 움직임은 사용자가 원할 때만)
   layers?: Record<Layer, boolean>;
   findings?: Finding[];
@@ -59,7 +61,7 @@ type Api = {
 };
 
 export function BuildingView({
-  floors, className, intro = true, loop = false, layers, findings = [], scanToken = 0, focus = null, onFocus, selected = null, onSelect, compactLabels = false, fit = 1, shiftY = 0,
+  floors, className, intro = true, introFrom = 0, loop = false, layers, findings = [], scanToken = 0, focus = null, onFocus, selected = null, onSelect, compactLabels = false, fit = 1, shiftY = 0,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<Api | null>(null);
@@ -364,8 +366,17 @@ export function BuildingView({
       f: floors.map((_, i) => ({ slab: 3.0 + i * 1.6, wallA: 3.3 + i * 1.6, wallB: 4.6 + i * 1.4 })),
       expA: 0, expB: 0, end: 0,
     };
+    // 일부만 세우기: k층 아래는 이미 서 있고(시간을 0보다 앞으로), 카메라도 이미 기울고 펼친 채로 시작한다.
+    // 새로 올린 층만 펼쳐진 자리로 내려앉고 벽이 솟는다(전에는 쌓을 때마다 건물 전체를 처음부터 다시 세웠다)
+    const k = Math.min(Math.max(0, Math.floor(introFrom)), floors.length);
+    const partial = k > 0 && k < floors.length;
+    if (partial) {
+      T.planA = T.planB = T.tiltA = T.tiltB = -1;
+      T.f = floors.map((_, i) => (i < k ? { slab: -1, wallA: -1, wallB: -1 } : { slab: 0.3 + (i - k) * 1.6, wallA: 0.6 + (i - k) * 1.6, wallB: 1.9 + (i - k) * 1.4 }));
+    }
     const lastB = T.f.length ? T.f[T.f.length - 1].wallB : 3;
-    T.expA = lastB + 0.6; T.expB = T.expA + 1.6; T.end = T.expB + 0.4;
+    if (partial) { T.expA = T.expB = -1; T.end = lastB + 0.4; }
+    else { T.expA = lastB + 0.6; T.expB = T.expA + 1.6; T.end = T.expB + 0.4; }
 
     // ── 화면 위 글 ──
     const mk = (cls: string, html = "") => { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; el.appendChild(d); return d; };
@@ -861,7 +872,7 @@ export function BuildingView({
     };
     // 층 구성이 바뀌면 다시 짓는다. 나머지 값은 아래에서 api로 전달
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [floors, intro, loop, compactLabels]);
+  }, [floors, intro, introFrom, loop, compactLabels]);
 
   useEffect(() => { if (layers) api.current?.setLayers(layers); }, [layers]);
   useEffect(() => { api.current?.setFindings(findings); }, [findings]);
