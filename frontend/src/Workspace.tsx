@@ -35,6 +35,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
   const [sending, setSending] = useState(false);
   const [viewerErr, setViewerErr] = useState<string>();
   const [kind, setKind] = useState<KindFilter>("all");
+  const multiPlans = !!onSplit && hasOtherPlans(plan); // 한 장에 평면이 여러 개(백엔드는 가장 큰 것만 변환)
   // 원본 도면 겹쳐 보기(평면 보기). 원본은 이 브라우저에 보관한 것 — 없으면 다시 고르게 한다
   const imagePlan = plan.source.type === "image" && !!plan.source.width_px && !!plan.source.height_px && !!plan.scale.mm_per_px;
   const source = useSourceImage(job.id, imagePlan);
@@ -169,13 +170,15 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
               ))}
             </p>
           ) : null}
-          {onBuilding ? <Button variant="secondary" onClick={onBuilding}>건물로 보기 · 위층 추가</Button> : null}
+          {/* 건물 보기 하나로: 평면이 여러 개인 도면이면 모든 평면을 따로 올려 건물로 세우고(도면 나누기), 아니면 이 평면을 1층으로 하는 건물.
+              전에는 "도면 나누기"와 "건물로 보기"가 따로 있어 무엇이 다른지 알기 어려웠다(2026-12-01) */}
+          {multiPlans ? <Button variant="secondary" onClick={onSplit}>모든 평면을 건물로 보기</Button>
+            : onBuilding ? <Button variant="secondary" onClick={onBuilding}>건물로 보기 · 위층 추가</Button> : null}
           {dxf ? (
             <Button href={dxf} download={downloadName(job, "dxf")} variant={pending === 0 ? "primary" : "secondary"}>
               .dxf 받기 <span className={cx("text-label", pending === 0 ? "opacity-80" : "text-ink-3")}>벽별 블록</span>
             </Button>
           ) : null}
-          {onSplit ? <Button variant="text" onClick={onSplit}>도면 나누기</Button> : null}
           <Button variant="text" onClick={onRestart}>다른 도면</Button>
         </div>
       </header>
@@ -285,11 +288,11 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
         {/* 오른쪽 패널 하나: 번호 붙은 묶음을 선으로 나눈다 */}
         <aside aria-label="확인하고 고치기" className="min-w-0 lg:col-span-4">
           {/* 평면이 여러 개인 도면 알림 (백엔드는 가장 큰 평면만 변환) */}
-          {hasOtherPlans(plan) && onSplit ? (
+          {multiPlans ? (
             <div role="status" className="mb-5 border-t-2 border-(--color-review) pt-4">
               <p className="text-body-sm font-semibold text-ink">이 도면에는 평면이 여러 개 있어요</p>
-              <p className="mt-1 text-body-sm text-ink-2">지금은 가장 큰 평면 하나만 변환했어요. 평면마다 나눠 올리면 각각 건물로 세우고, 같은 건물의 층이면 쌓아 볼 수 있어요.</p>
-              <Button variant="secondary" size="sm" className="mt-3" onClick={onSplit}>도면 나누기</Button>
+              <p className="mt-1 text-body-sm text-ink-2">지금은 가장 큰 평면 하나만 변환했어요. 모든 평면을 따로 올려 각각 건물로 세우고, 같은 건물의 층이면 쌓아 볼 수 있어요.</p>
+              <Button variant="secondary" size="sm" className="mt-3" onClick={onSplit}>모든 평면을 건물로 보기</Button>
             </div>
           ) : null}
           <ScalePanel plan={plan} draft={draft} setDraft={setDraft} items={planItems} />

@@ -47,7 +47,7 @@ function Shell() {
   const [page, setPage] = useState<Page>(pageFromHash);
   const [building, setBuilding] = useState<Building | null>(buildingFromHash);
   const [site, setSite] = useState<Site | null>(siteFromHash);
-  // 도면 나누기 창: ask = 올리기 전에 "평면이 여러 개 보여요"라고 물어보는 중(그대로 올리기도 가능)
+  // 도면 나누기 창: ask = 올리기 전에 평면이 여러 개로 보여 띄운 것(찾은 평면을 모두 따로 올린다)
   const [split, setSplit] = useState<{ file: File; regions: Region[] | null; ask: boolean } | null>(null);
   const [splitBusy, setSplitBusy] = useState<string | null>(null);
   const [splitErr, setSplitErr] = useState<string>();
@@ -235,7 +235,6 @@ function Shell() {
         progress={splitBusy ?? undefined}
         error={splitErr}
         onSplit={uploadParts}
-        onWhole={split?.ask ? () => { const f = split.file; setSplit(null); uploadWhole(f); } : undefined}
         onClose={() => { if (!splitBusy) { setSplit(null); setSplitErr(undefined); } }}
       />
       <footer className="border-t border-line">
