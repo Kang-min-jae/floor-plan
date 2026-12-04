@@ -18,6 +18,9 @@ import { checkPlan, checksById, hasOtherPlans, type Check } from "./checks";
 import { LEVEL_LABEL, review, type Finding } from "./rules";
 import { USE_LABEL, defaultFloorHeight, type UseKey } from "./building";
 import { returnFor, saveUse, useFor } from "./navContext";
+import { fixForCheck, fixForRisk, type Fix } from "./fixes";
+import { diffPlans, prevPlanRev, savePlanRev } from "./planHistory";
+import { downloadPlanPng, printPlan } from "./exportPlan";
 
 // three.js는 무거워서(약 600KB) 이 화면에서만 불러온다
 const Viewer3D = lazy(() => import("./Viewer3D").then((m) => ({ default: m.Viewer3D })));
@@ -97,6 +100,8 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
     setApplyErr(undefined);
     setSending(true);
     try {
+      // 바뀐 부분 표시용: 보내기 직전의 Plan을 이 브라우저에 남긴다(서버는 최신 리비전만 돌려준다)
+      if (job.result_revision != null) savePlanRev(job.id, job.result_revision, plan);
       const next = await supplement(job.id, toRequest(draft));
       setDraft(emptyDraft()); // 서버가 받아들였으면(202) 초안은 비운다 — 이제 서버 기록에 쌓였다
       track(next);
@@ -107,6 +112,56 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
       setApplyErr(e instanceof ApiError ? e.message : "적용하지 못했어요. 다시 시도해 주세요.");
     } finally {
       setSending(false);
+    }
+  };
+
+  // ── 고치기 제안 ── 지금 보이는 Plan(고친 내용 반영)으로 계산해, 담으면 점검·위험이 바로 사라진다.
+  // 서버로 바로 보내지 않고 "바뀔 내용"에만 담는다 — 평면에서 확인하고 되돌리거나 한 번에 적용한다
+  const addFixes = (fixes: Fix[]) => {
+    const seen = new Set<string>();
+    const uniq = fixes.filter((f) => !seen.has(f.key) && seen.add(f.key));
+    if (!uniq.length) return;
+    setDraft(uniq.reduce((d, f) => f.apply(d), draft));
+    setTab("plan"); // 바뀐 모습을 평면에서 바로 보이게
+    toast({ message: uniq.length === 1 ? `바뀔 내용에 담았어요 — ${uniq[0].label}` : `고치기 ${uniq.length}개를 바뀔 내용에 담았어요. 평면에서 확인하고 적용해 주세요` });
+  };
+  const checkFix = (c: Check) => fixForCheck(c, preview);
+  const riskFix = (f: Finding) => fixForRisk(f, preview);
+  const sureCheckFixes = checks.map(checkFix).filter((f): f is Fix => !!f?.sure);
+  const sureRiskFixes = risks.map(riskFix).filter((f): f is Fix => !!f?.sure);
+
+  // ── 바뀐 부분 ── 앞 리비전(이 브라우저에 남긴 것)과 요소 ID로 비교
+  const prev = useMemo(() => (job.result_revision ? prevPlanRev(job.id, job.result_revision) : null), [job.id, job.result_revision]);
+  const diff = useMemo(() => (prev ? { ...diffPlans(prev.plan, plan), old: prev.plan } : null), [prev, plan]);
+  const [diffOn, setDiffOn] = useState(true);
+  const diffLines = useMemo(() => {
+    if (!diff) return [];
+    const name = (id: string) => elementName(findElement(plan, id), id);
+    const oldName = (id: string) => elementName(findElement(diff.old, id), id);
+    return [
+      ...(diff.scale ? [`축척 ${diff.scale}`] : []),
+      ...[...diff.changed].map(([id, ls]) => `${name(id)} — ${ls.join(" · ")}`),
+      ...diff.added.map((id) => `${name(id)} — 새로 생김`),
+      ...[...diff.removedWalls, ...diff.removedOpenings].map((x) => `${oldName(x.id)} — 지움`),
+    ];
+  }, [diff, plan]);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [exporting, setExporting] = useState(false);
+  const exportDiff = async (how: "png" | "print") => {
+    if (!diff || !prev) return;
+    setExporting(true);
+    try {
+      if (tab !== "plan") { setTab("plan"); await new Promise((r) => setTimeout(r, 80)); } // 평면이 그려질 때까지
+      const svg = stageRef.current?.querySelector<SVGSVGElement>("svg[aria-label^='평면']");
+      if (!svg) throw new Error("no_plan");
+      const title = `${job.input.filename} · 리비전 ${prev.rev} → ${job.result_revision} 변경 내역 (${diff.count}건)`;
+      const lines = [...(diffLines.length ? diffLines : ["바뀐 요소가 없어요"]), "", "초록 테두리 = 바뀌거나 새로 생긴 곳 · 점선 = 지운 것(앞 리비전 자리) · 노란 점선 = 확인 필요"];
+      if (how === "png") await downloadPlanPng(svg, title, lines, `${job.input.filename.replace(/\.[^.]+$/, "") || "plan"}-r${job.result_revision}-changes.png`);
+      else if (!printPlan(svg, title, lines)) toast({ message: "팝업이 막혀 인쇄 창을 열지 못했어요. 브라우저에서 팝업을 허용해 주세요" });
+    } catch {
+      toast({ message: "도면 그림을 만들지 못했어요. 다시 시도해 주세요" });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -216,7 +271,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
       <div className="grid gap-8 lg:grid-cols-12">
         {/* 왼쪽: 무대(3D · 평면). 테두리 상자 없이 바탕색만, 보기 전환은 무대 위 왼쪽 위 */}
         <section aria-label="보기" className="min-w-0 lg:col-span-8">
-          <div className={cx("relative", tab === "3d" ? "stage-backdrop" : "bg-surface")}>
+          <div ref={stageRef} className={cx("relative", tab === "3d" ? "stage-backdrop" : "bg-surface")}>
             <div className="absolute top-3 left-3 z-20">
               <Segmented
                 label="보기"
@@ -248,7 +303,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
             ) : (
               <>
                 <div className={cx("aspect-4/3 px-3 pt-14 pb-3", imagePlan && "md:pb-16")}>
-                  <PlanView plan={preview} removed={removed} review={reviewIds} risky={issueIds} selected={selected} onSelect={setSelected} overlay={overlay} />
+                  <PlanView plan={preview} removed={removed} review={reviewIds} risky={issueIds} selected={selected} onSelect={setSelected} overlay={overlay} diff={diff && diffOn && pending === 0 ? diff : null} />
                 </div>
                 {imagePlan ? (
                   <StageBar label="원본 도면">
@@ -292,7 +347,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
             </p>
           ) : null}
           {/* 무대 아래: 색 약속 + 수치 한 줄 */}
-          <Legend />
+          <Legend changed={!!diff && diffOn && pending === 0 && tab === "plan"} />
           <SpecList
             layout="row"
             className="mt-5"
@@ -320,8 +375,8 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
           <PanelSection n="02" title="고른 요소">
             {selected ? (
               <>
-                {selChecks.length ? <CheckNotes checks={selChecks} className="mb-4" /> : null}
-                {selRisks.length ? <RiskNotes risks={selRisks} className="mb-4" /> : null}
+                {selChecks.length ? <CheckNotes checks={selChecks} fixFor={checkFix} onFix={(f) => addFixes([f])} className="mb-4" /> : null}
+                {selRisks.length ? <RiskNotes risks={selRisks} fixFor={riskFix} onFix={(f) => addFixes([f])} className="mb-4" /> : null}
                 <Inspector key={selected} plan={plan} preview={preview} draft={draft} setDraft={setDraft} id={selected} onSelect={setSelected} onResolved={(id) => step(1, id)} />
               </>
             ) : (
@@ -330,7 +385,11 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
           </PanelSection>
 
           <PanelSection n="03" title="확인 필요" meta={`${left}개 남음`}>
-            {planChecks.length ? <CheckNotes checks={planChecks} className="mb-3" /> : null}
+            {planChecks.length ? <CheckNotes checks={planChecks} fixFor={checkFix} onFix={(f) => addFixes([f])} className="mb-3" /> : null}
+            {sureCheckFixes.length ? (
+              <SureFixes fixes={sureCheckFixes} onAdd={() => addFixes(sureCheckFixes)}
+                note="값이 하나로 정해지는 것만 담아요(벽 밖 문·창 옮기기, 높이 맞추기 등). 지우기는 요소를 골라 하나씩 해요." />
+            ) : null}
             {rows.length ? (
               <>
                 {/* 객체 종류별로 걸러 보기 — 숫자는 그 종류에서 걸린 요소 수 */}
@@ -402,6 +461,10 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
           <PanelSection n="04" title="위험 검토" meta={`${risks.length}건 · ${USE_LABEL[use]} 기준`}>
             <Select label="건물 용도" value={use} onChange={(e) => setUse(e.target.value as UseKey)}
               options={(Object.keys(USE_LABEL) as UseKey[]).map((k) => ({ value: k, label: USE_LABEL[k] }))} />
+            {sureRiskFixes.length ? (
+              <SureFixes className="mt-3" fixes={sureRiskFixes} onAdd={() => addFixes(sureRiskFixes)}
+                note="문 폭 넓히기(벽에 자리가 있을 때만)·벽 두께·낮은 천장. 도면과 실제가 다를 수 있으니 평면에서 확인해 주세요." />
+            ) : null}
             {risks.length ? (
               <ul className="mt-3 divide-y divide-line border-y border-line" aria-label="위험 요소">
                 {risks.map((f, i) => {
@@ -463,6 +526,23 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
             <p className="mt-2 text-label text-ink-3">인식을 다시 하지 않고, 고친 값으로 3D와 .dxf만 다시 만들어요.</p>
           </PanelSection>
 
+          {diff && prev ? (
+            <PanelSection n="06" title="바뀐 부분" meta={`리비전 ${prev.rev} → ${job.result_revision} · ${diff.count}건`}>
+              {diffLines.length ? (
+                <ul className="max-h-64 space-y-1 overflow-y-auto text-body-sm text-ink-2" aria-label="앞 리비전과 달라진 것">
+                  {diffLines.map((l, i) => <li key={i}>{l}</li>)}
+                </ul>
+              ) : <p className="text-body-sm text-ink-3">앞 리비전과 달라진 벽·문·창이 없어요.</p>}
+              <Checkbox size="sm" className="mt-3" label="평면에 바뀐 곳 표시" checked={diffOn} onChange={(e) => { setDiffOn(e.target.checked); if (e.target.checked) setTab("plan"); }} />
+              {pending ? <p className="mt-1 text-label text-ink-3">바뀔 내용이 남아 있는 동안에는 평면에 표시하지 않아요.</p> : null}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" loading={exporting} onClick={() => exportDiff("png")}>변경 내역 도면 받기 (PNG)</Button>
+                <Button size="sm" variant="text" onClick={() => exportDiff("print")}>인쇄 · PDF로 저장</Button>
+              </div>
+              <p className="mt-2 text-label text-ink-3">적용하기 전 리비전을 이 브라우저에 남겨 두고 비교해요 — 다른 기기에서는 보이지 않아요. 바뀐 상태의 .dxf는 위 ".dxf 받기"로 받아요.</p>
+            </PanelSection>
+          ) : null}
+
           <AllElements plan={plan} removed={removed} selected={selected} onSelect={setSelected} flagged={new Set(rows.filter((r) => !isDone(r)).map((r) => r.id))} errors={issueIds} />
         </aside>
       </div>
@@ -471,7 +551,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
 }
 
 /** 색 약속 — 2D·3D가 같은 색을 쓴다 */
-function Legend() {
+function Legend({ changed }: { changed?: boolean }) {
   const items: [string, string, boolean?][] = [
     ["외벽", "bg-(--color-wall-ext)"],
     ["내벽", "bg-(--color-wall)"],
@@ -480,6 +560,7 @@ function Legend() {
     ["확인 필요", "border-2 border-dashed border-(--color-review)", true],
     ["오류", "border-2 border-(--color-risk)", true],
     ["고른 것", "border-2 border-accent", true],
+    ...(changed ? [["바뀐 곳", "border-2 border-(--color-changed)", true] as [string, string, boolean]] : []),
   ];
   return (
     <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-label text-ink-3" aria-label="색 설명">
@@ -567,7 +648,7 @@ function AllElements({ plan, removed, selected, onSelect, flagged, errors }: { p
 }
 
 /** 위험 검토에서 걸린 내용 — 기준·근거·왜 위험한지 */
-function RiskNotes({ risks, className }: { risks: Finding[]; className?: string }) {
+function RiskNotes({ risks, className, fixFor, onFix }: { risks: Finding[]; className?: string; fixFor: (f: Finding) => Fix | null; onFix: (f: Fix) => void }) {
   return (
     <ul className={cx("space-y-2", className)}>
       {risks.map((f, i) => (
@@ -575,6 +656,7 @@ function RiskNotes({ risks, className }: { risks: Finding[]; className?: string 
           <p className="text-body-sm font-medium text-ink">{f.title} <span className="text-label font-normal text-ink-3">· {LEVEL_LABEL[f.level]} · {f.measured} → {f.standard}</span></p>
           <p className="text-label text-ink-2">{f.why}</p>
           <p className="text-label text-ink-3">근거: {f.basis}</p>
+          <FixButton fix={fixFor(f)} onFix={onFix} />
         </li>
       ))}
     </ul>
@@ -582,15 +664,37 @@ function RiskNotes({ risks, className }: { risks: Finding[]; className?: string 
 }
 
 /** 점검에서 걸린 내용 — 무엇이 이상한지와 어떻게 고치는지 */
-function CheckNotes({ checks, className }: { checks: Check[]; className?: string }) {
+function CheckNotes({ checks, className, fixFor, onFix }: { checks: Check[]; className?: string; fixFor: (c: Check) => Fix | null; onFix: (f: Fix) => void }) {
   return (
     <ul className={cx("space-y-2", className)}>
       {checks.map((c, i) => (
         <li key={`${c.code}-${i}`} className={cx("border-l-2 pl-3", c.level === "error" ? "border-(--color-risk)" : "border-(--color-review)")}>
           <p className="text-body-sm font-medium text-ink">{c.title} <span className="text-label font-normal text-ink-3">· {c.detail}</span></p>
           <p className="text-label text-ink-2">{c.fix}</p>
+          <FixButton fix={fixFor(c)} onFix={onFix} />
         </li>
       ))}
     </ul>
+  );
+}
+
+/** 고치기 버튼 하나 — 누르면 "바뀔 내용"에 담는다(서버로 바로 보내지 않는다) */
+function FixButton({ fix, onFix }: { fix: Fix | null; onFix: (f: Fix) => void }) {
+  if (!fix) return null;
+  return (
+    <Button size="sm" variant="secondary" className="mt-1.5" onClick={() => onFix(fix)}>
+      고치기 · {fix.label}
+    </Button>
+  );
+}
+
+/** 확실한 고치기를 한 번에 담기 */
+function SureFixes({ fixes, onAdd, note, className }: { fixes: Fix[]; onAdd: () => void; note: string; className?: string }) {
+  const n = new Set(fixes.map((f) => f.key)).size;
+  return (
+    <div className={cx("mb-3", className)}>
+      <Button size="sm" variant="secondary" onClick={onAdd}>확실한 것 모두 바뀔 내용에 담기 ({n})</Button>
+      <p className="mt-1 text-label text-ink-3">{note}</p>
+    </div>
   );
 }
