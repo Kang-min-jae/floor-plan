@@ -10,6 +10,7 @@ import { ApiError, downloadName, fileUrl, supplement, type Job, type Plan } from
 import { PlanView, type PlanOverlay } from "./PlanView";
 import { useSourceImage } from "./sourceImages";
 import { Inspector } from "./Inspector";
+import { StageNote } from "./StageNote";
 import {
   OPENING_LABEL, REASON_LABEL, SCALE_LABEL, buildingWidthMm, elementName, findElement, mm, planBounds,
 } from "./plan";
@@ -231,8 +232,6 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
         <div className="min-w-0">
           <p className="eyebrow mb-2">인식 결과 · 리비전 <span className="tabular-nums">{job.result_revision}</span></p>
           <h1 className="truncate font-display text-display-sm tracking-display">{job.input.filename}</h1>
-          {/* 이 화면이 무엇인지 한 줄 — 건물 화면과 역할이 다르다 */}
-          <p className="mt-1 text-body-sm text-ink-3">이 층의 벽·문·창을 확인하고 고치는 화면 · 3D는 받게 될 결과(.glb·.dxf) 그대로예요</p>
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           {others.length ? (
@@ -282,6 +281,10 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
                 options={[{ value: "3d", label: "3D" }, { value: "plan", label: "평면", count: pending || undefined }]}
               />
             </div>
+            {/* 이 그림이 무엇인지 — 건물 화면 3D와 다르다(자세한 것은 메뉴 "사용법") */}
+            {tab === "3d"
+              ? <StageNote title="받게 될 결과 그대로" detail="이 층 하나 · 적용해야 바뀌어요" />
+              : <StageNote title="고친 내용 미리보기" detail="적용 전에도 바로 보여요" />}
             {tab === "3d" ? (
               glb && !viewerErr ? (
                 <Suspense fallback={<div className="aspect-4/3" />}>

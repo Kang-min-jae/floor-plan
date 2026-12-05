@@ -12,6 +12,7 @@ import { useJob } from "./useJob";
 import { SAMPLE_FLOORS } from "./sampleBuilding";
 import { MAX_PLANS, buildingFromHash, buildingHash, defaultFloorHeight, siteFromHash, siteHash, type Building, type Site } from "./building";
 import { Workspace } from "./Workspace";
+import { HowPage } from "./HowPage";
 import { Recognizing } from "./Recognizing";
 import { SheetSplitter } from "./SheetSplitter";
 import { detectRegions, readImage, type Region } from "./sheet";
@@ -346,42 +347,6 @@ function UploadStage({ busy, error, onFile, onSample }: { busy: boolean; error?:
         </div>
       ) : null}
     </section>
-  );
-}
-
-/** 메뉴: 사용법 */
-function HowPage() {
-  return (
-    <div className="grid gap-12 pt-16 lg:grid-cols-12">
-      <div className="lg:col-span-7">
-        <p className="eyebrow mb-4">사용법</p>
-        <h1 className="text-display tracking-display font-display">세 단계면 돼요</h1>
-        <ol className="mt-10 grid gap-8 sm:grid-cols-3">
-          {[
-            ["올리기", "평면도 이미지나 DXF를 첫 화면에 끌어다 놓아요."],
-            ["확인", "벽·문·창이 따로 인식돼요. 확실하지 않은 곳은 노란 점선으로 표시하고 물어봐요. 크기가 추정이면 건물 가로 길이를 넣어 맞춰요."],
-            ["받기", "고친 내용을 한 번에 적용해 다시 만든 뒤, 벽마다 블록으로 나뉜 .dxf를 받아 스케치업·캐드에서 열어요."],
-          ].map(([t, d], i) => (
-            <li key={t} className="border-t border-ink pt-3">
-              <span className="text-label tabular-nums text-ink-3">{String(i + 1).padStart(2, "0")}</span>
-              <p className="mt-1 text-body font-semibold">{t}</p>
-              <p className="mt-1 text-body-sm text-ink-2">{d}</p>
-            </li>
-          ))}
-        </ol>
-      </div>
-      <div className="lg:col-span-5">
-        <SpecList
-          items={[
-            { label: "입력", value: "PNG · JPG · BMP · TIFF · WEBP · DXF", note: `${MAX_UPLOAD_MB}MB까지 · DXF 변환은 준비 중` },
-            { label: "인식", value: "벽 · 문 · 창 따로" },
-            { label: "크기", value: "도면 치수 → 없으면 외벽 두께로 추정", note: "건물 가로 길이를 넣으면 정확해져요" },
-            { label: "결과", value: ".dxf (벽별 블록) · .glb · .json" },
-            { label: "화면", value: "PC 기준" },
-          ]}
-        />
-      </div>
-    </div>
   );
 }
 
