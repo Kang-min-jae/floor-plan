@@ -270,6 +270,8 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
       <div className="grid gap-8 lg:grid-cols-12">
         {/* 왼쪽: 무대(3D · 평면). 테두리 상자 없이 바탕색만, 보기 전환은 무대 위 왼쪽 위 */}
         <section aria-label="보기" className="min-w-0 lg:col-span-8">
+          {/* 넓은 화면: 오른쪽 목록을 내려도 무대가 따라온다(sticky) — 전에는 무대가 일찍 끝나 오류를 보며 위아래로 오가야 했다(2026-12-05) */}
+          <div className="lg:sticky lg:top-20">
           <div ref={stageRef} className={cx("relative", tab === "3d" ? "stage-backdrop" : "bg-surface")}>
             <div className="absolute top-3 left-3 z-20">
               <Segmented
@@ -361,6 +363,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
               { label: "축척", value: SCALE_LABEL[plan.scale.source], note: plan.scale.estimated ? "추정값 — 오른쪽에서 맞춰요" : undefined },
             ]}
           />
+          </div>
         </section>
 
         {/* 오른쪽 패널 하나: 번호 붙은 묶음을 선으로 나눈다 */}
