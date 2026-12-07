@@ -26,6 +26,7 @@ import { useJobs } from "./useJob";
 import { createJobRemembered } from "./history";
 import { checkPlan } from "./checks";
 import { rememberReturn } from "./navContext";
+import { stairStepsFor } from "./fixes";
 
 const BuildingView = lazy(() => import("./BuildingView").then((m) => ({ default: m.BuildingView })));
 
@@ -465,6 +466,7 @@ function StairEditor({ floor, risky, selected, setSelected, onChange, onClose, u
   const st = floor?.stairs.find((s) => s.id === selected) ?? null;
   const std = STAIR_STD[use];
   const set = (p: Partial<Stair>) => floor && st && onChange(floor.stairs.map((s) => (s.id === st.id ? { ...s, ...p } : s)));
+  const maxRiser = use === "apartment" && st?.kind === "private" ? 200 : std.riser; // rules.ts와 같은 기준
   const open = floor !== null;
   /** 고른 계단 하나만 지운다(그린 순서와 상관없이). 지우기도 되돌리기로 되살릴 수 있다 */
   const removeStair = (id: string) => {
@@ -555,7 +557,13 @@ function StairEditor({ floor, risky, selected, setSelected, onChange, onClose, u
                   { label: "단너비", value: Math.round(stairRiseTread(st, floor.heightMm).tread), unit: "mm" },
                 ]} />
                 <StepsField key={st.id} value={st.steps} onCommit={(v) => set({ steps: v })}
-                  hint={(() => { const r = use === "apartment" && st.kind === "private" ? 200 : std.riser; return `${USE_LABEL[use]}${use === "apartment" ? (st.kind === "private" ? " 세대 내 계단" : " 공용 계단") : ""} 기준 단높이 ${r}mm 이하 → ${Math.ceil(floor.heightMm / r)}단 이상`; })()} />
+                  hint={`${USE_LABEL[use]}${use === "apartment" ? (st.kind === "private" ? " 세대 내 계단" : " 공용 계단") : ""} 기준 단높이 ${maxRiser}mm 이하 → ${stairStepsFor(floor.heightMm, maxRiser)}단 이상`} />
+                {/* 고치기: 단높이가 기준을 넘으면 기준을 넘지 않는 가장 적은 단 수로. 단이 늘면 단너비가 줄어든다 — 바로 위 수치로 확인 */}
+                {stairRiseTread(st, floor.heightMm).riser > maxRiser ? (
+                  <Button size="sm" variant="secondary" onClick={() => set({ steps: stairStepsFor(floor.heightMm, maxRiser) })}>
+                    고치기 · {stairStepsFor(floor.heightMm, maxRiser)}단으로 (단높이 {Math.round(floor.heightMm / stairStepsFor(floor.heightMm, maxRiser))}mm)
+                  </Button>
+                ) : null}
                 {use === "apartment" ? (
                   <Select label="계단 종류" value={st.kind ?? "shared"} onChange={(e) => set({ kind: e.target.value as Stair["kind"] })}
                     hint="공동주택은 공용 계단과 세대 내 계단의 기준이 달라요(주택건설기준 제16조)"
