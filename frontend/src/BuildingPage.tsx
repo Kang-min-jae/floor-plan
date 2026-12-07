@@ -164,6 +164,8 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
       <div className="grid gap-8 lg:grid-cols-12">
         {/* 무대: 테두리 상자 없이. 층 고르기는 왼쪽 위, 보이기는 아래 가장자리 도구 줄(StageBar — 좁은 화면에선 무대 아래로) */}
         <section aria-label="건물 3D" className="min-w-0 lg:col-span-8">
+          {/* 넓은 화면: 오른쪽 목록을 내려도 무대가 따라온다(sticky) — 전에는 무대가 일찍 끝나 오류를 보며 위아래로 오가야 했다(2026-12-05) */}
+          <div className="lg:sticky lg:top-20">
           <div className="relative stage-backdrop">
             <div className="relative aspect-4/3 overflow-hidden">
               {ready ? (
@@ -220,6 +222,7 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
               <p className="text-body-sm text-ink-3">이 요소에는 걸린 위험이 없어요.</p>
             </PanelSection>
           ) : null}
+          </div>
         </section>
 
         <aside aria-label="검토와 층" className="min-w-0 lg:col-span-4">
