@@ -6,9 +6,10 @@
 //   사용자가 고친 것 ─▶ draft ─(적용)─▶ POST /supplement ─▶ revision+1 ─▶ 폴링 ─▶ 새 job.plan·glb
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Checkbox, PanelSection, Segmented, Select, SpecList, StageBar, TextField, cx, useToast } from "@design";
-import { ApiError, downloadName, fileUrl, supplement, type Job, type Plan } from "./api";
+import { ApiError, drawingFile, fileLink, supplement, type Job, type Plan } from "./api";
 import { PlanView, type PlanOverlay } from "./PlanView";
 import { useSourceImage } from "./sourceImages";
+import { useFileUrl } from "./useJob";
 import { Inspector } from "./Inspector";
 import { StageNote } from "./StageNote";
 import {
@@ -49,7 +50,10 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
   const setUse = (u: UseKey) => { setUseState(u); saveUse(job.id, u); };
   // 원본 도면 겹쳐 보기(평면 보기). 원본은 이 브라우저에 보관한 것 — 없으면 다시 고르게 한다
   const imagePlan = plan.source.type === "image" && !!plan.source.width_px && !!plan.source.height_px && !!plan.scale.mm_per_px;
-  const source = useSourceImage(job.id, imagePlan);
+  // 로그인 작업이면 이 브라우저에 원본이 없을 때 서버에서 받는다
+  const source = useSourceImage(job.id, imagePlan, job.drawing_id
+    ? () => drawingFile({ id: job.drawing_id!, filename: job.input.filename, content_type: job.input.content_type })
+    : undefined);
   const [overlayOn, setOverlayOn] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
   const [pickErr, setPickErr] = useState<string>();
@@ -166,14 +170,17 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
     }
   };
 
-  const glb = fileUrl(job, "glb");
+  // 로그인 작업은 파일도 헤더가 있어야 받아진다 → 받아서 blob 주소로(useFileUrl), 받기 링크는 fileLink가 눌렀을 때 받는다
+  const glbFile = useFileUrl(job, "glb");
+  const glb = glbFile.url;
+  const fileErr = (e: ApiError) => toast({ message: e.message, tone: "error" });
   const b = planBounds(plan);
   const doors = plan.openings.filter((o) => o.type === "door").length;
   const planItems = preview.review_items.filter((r) => r.element_id === "plan" || r.element_kind === "dimension");
   const elementItems = preview.review_items.filter((r) => r.element_id !== "plan" && r.element_kind !== "dimension");
 
-  const dxf = fileUrl(job, "dxf");
-  const others = (["glb", "json"] as const).filter((k) => fileUrl(job, k));
+  const dxf = job.files.dxf ? fileLink(job, "dxf", fileErr) : null;
+  const others = (["glb", "json"] as const).filter((k) => job.files[k]);
   // 요소마다 한 줄: 백엔드가 자신 없어 한 것(review) + 값이 이상한 것(checks). 오류가 있는 요소가 먼저
   const rows = useMemo(() => {
     const ids = [...new Set([...checks.filter((c) => c.id !== "plan").map((c) => c.id), ...elementItems.map((r) => r.element_id)])];
@@ -238,7 +245,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
             <p className="flex items-center gap-3 text-body-sm text-ink-3">
               <span>다른 형식</span>
               {others.map((k) => (
-                <a key={k} href={fileUrl(job, k)!} download={downloadName(job, k)} className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">.{k}</a>
+                <a key={k} {...fileLink(job, k, fileErr)} className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">.{k}</a>
               ))}
             </p>
           ) : null}
@@ -249,7 +256,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
             : multiPlans ? <Button variant="secondary" onClick={onSplit}>모든 평면을 건물로 보기</Button>
             : onBuilding ? <Button variant="secondary" onClick={onBuilding}>건물로 보기 · 위층 추가</Button> : null}
           {dxf ? (
-            <Button href={dxf} download={downloadName(job, "dxf")} variant={pending === 0 ? "primary" : "secondary"}>
+            <Button {...dxf} variant={pending === 0 ? "primary" : "secondary"}>
               .dxf 받기 <span className={cx("text-label", pending === 0 ? "opacity-80" : "text-ink-3")}>벽별 블록</span>
             </Button>
           ) : null}
@@ -288,7 +295,8 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
               ? <StageNote title="받게 될 결과 그대로" detail="이 층 하나 · 적용해야 바뀌어요" />
               : <StageNote title="고친 내용 미리보기" detail="적용 전에도 바로 보여요" />}
             {tab === "3d" ? (
-              glb && !viewerErr ? (
+              job.files.glb && !viewerErr && !glbFile.error ? (
+                !glb ? <p className="grid aspect-4/3 place-items-center p-6 text-center text-body-sm text-ink-3">3D 파일을 받는 중…</p> :
                 <Suspense fallback={<div className="aspect-4/3" />}>
                   <Viewer3D
                     url={glb}
@@ -303,7 +311,7 @@ export function Workspace({ job, busy, track, onRestart, onBuilding, onSplit }: 
                   />
                 </Suspense>
               ) : (
-                <p className="grid aspect-4/3 place-items-center p-6 text-center text-body-sm text-ink-3">{viewerErr ?? "3D 파일이 없어요."}</p>
+                <p className="grid aspect-4/3 place-items-center p-6 text-center text-body-sm text-ink-3">{viewerErr ?? glbFile.error ?? "3D 파일이 없어요."}</p>
               )
             ) : (
               <>
