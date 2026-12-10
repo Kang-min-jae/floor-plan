@@ -4,8 +4,10 @@
 // 어느 화면을 보여줄지는 "작업(job)의 상태"로만 정한다. 화면 상태를 따로 들고 있지 않으면
 // 새로 고침하거나 주소(#job-…)를 공유해도 같은 화면이 나온다.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Button, EmptyState, SiteHeader, SpecList, Stepper, ToastProvider, cx } from "@design";
-import { ACCEPT, ApiError, MAX_UPLOAD_MB, errorText } from "./api";
+import { Button, EmptyState, SiteHeader, SpecList, Stepper, ToastProvider, cx, useToast } from "@design";
+import { ACCEPT, AUTH_CHANGED, ApiError, MAX_UPLOAD_MB, drawingFile, errorText, type AuthChange } from "./api";
+import { logout, useAuth } from "./auth";
+import { LoginPage } from "./LoginPage";
 import { createJobRemembered } from "./history";
 import { loadSource } from "./sourceImages";
 import { useJob } from "./useJob";
@@ -31,8 +33,8 @@ const STEPS = ["도면 올리기", "벽·문·창 인식", "확인·고치기·�
 // 주소 #job-<작업 ID> — 결과를 다시 열거나 팀원에게 보낼 수 있게
 const jobFromHash = () => (location.hash.match(/^#job-([0-9a-f]{32})$/) ?? [])[1] ?? null;
 // 메뉴 페이지 — 첫 화면에는 글을 거의 두지 않고, 설명은 메뉴에서 찾아가게 한다
-type Page = "home" | "how" | "about" | "sample" | "history";
-const PAGES: Record<string, Page> = { "#how": "how", "#about": "about", "#sample": "sample", "#history": "history" };
+type Page = "home" | "how" | "about" | "sample" | "history" | "login" | "signup";
+const PAGES: Record<string, Page> = { "#how": "how", "#about": "about", "#sample": "sample", "#history": "history", "#login": "login", "#signup": "signup" };
 const pageFromHash = (): Page => PAGES[location.hash] ?? "home";
 
 export default function App() {
@@ -56,9 +58,28 @@ function Shell() {
   const { job, error, busy, track } = useJob(jobId);
   const [uploading, setUploading] = useState(false);
   const [uploadErr, setUploadErr] = useState<string>();
+  const auth = useAuth();
+  const toast = useToast();
+  // 로그인 화면으로 가기 전 주소 — 로그인하면 그리로 돌아간다
+  const returnTo = useRef<string>("");
+
+  // 로그인이 풀린 이유를 한 번 알린다(만료 · 서버에서 꺼짐). 로그아웃은 누른 곳에서 알린다
+  useEffect(() => {
+    const on = (e: Event) => {
+      const why = (e as CustomEvent<AuthChange>).detail;
+      if (why === "expired") toast({ message: "로그인이 만료됐어요. 다시 로그인해 주세요", action: { label: "로그인", onClick: () => { location.hash = "#login"; } } });
+      if (why === "disabled") toast({ message: "지금 서버에서 로그인을 쓸 수 없어요. 로그인 없이 써 주세요" });
+    };
+    window.addEventListener(AUTH_CHANGED, on);
+    return () => window.removeEventListener(AUTH_CHANGED, on);
+  }, [toast]);
 
   useEffect(() => {
+    let last = location.hash;
     const onHash = () => {
+      const was = PAGES[last];
+      if (was !== "login" && was !== "signup") returnTo.current = last;
+      last = location.hash;
       setJobId(jobFromHash());
       setPage(pageFromHash());
       setBuilding(buildingFromHash());
@@ -167,12 +188,26 @@ function Shell() {
         <HistoryPage />
       </Suspense>
     );
+  } else if (!jobId && (page === "login" || page === "signup")) {
+    content = auth.status === "disabled" ? (
+      <EmptyState kind="empty" className="pt-16" title="지금은 로그인을 쓸 수 없어요" description="서버에서 로그인이 꺼져 있어요. 로그인 없이도 올리기·고치기·.dxf 받기는 모두 돼요."
+        action={<Button href="#">평면도 올리기</Button>} />
+    ) : auth.status === "user" ? (
+      <EmptyState kind="empty" className="pt-16" title={`${auth.user.name} 님으로 로그인돼 있어요`} description="올리는 도면은 내 도면에 남아요."
+        action={<Button href="#history">내 도면 보기</Button>} />
+    ) : (
+      <LoginPage mode={page} onMode={(m) => { history.replaceState(null, "", `#${m}`); setPage(m); }}
+        onDone={(name) => {
+          toast({ message: `${name} 님, 로그인했어요. 이제 올리는 도면은 내 도면에 남아요`, tone: "success" });
+          location.hash = returnTo.current || "#";
+        }} />
+    );
   } else if (!jobId && page === "how") {
     content = <HowPage />;
   } else if (!jobId && page === "about") {
     content = <AboutPage />;
   } else if (!jobId) {
-    content = <UploadStage busy={uploading} error={uploadErr} onFile={onFile} onSample={trySample} />;
+    content = <UploadStage busy={uploading} error={uploadErr} onFile={onFile} onSample={trySample} saving={auth.status === "user"} />;
   } else if (error && !job) {
     content = (
       <EmptyState kind="error" className="pt-16" title="결과를 열 수 없어요" description={error.message}
@@ -183,7 +218,9 @@ function Shell() {
       <Workspace key={job.id} job={job} busy={busy} track={track} onRestart={restart}
         onSplit={job.input.type === "image" ? async () => {
           // 원본 그림이 브라우저에 있으면 바로(방금 올림 → 메모리, 전에 올림 → 이 브라우저 보관함), 없으면(다른 기기에서 연 주소) 다시 고르게 한다
-          const f = uploaded.get(job.id) ?? (await loadSource(job.id));
+          // 로그인 작업은 브라우저에 원본을 남기지 않으므로 서버에서 받는다
+          const f = uploaded.get(job.id) ?? (await loadSource(job.id))
+            ?? (job.drawing_id ? await drawingFile({ id: job.drawing_id, filename: job.input.filename, content_type: job.input.content_type }).catch(() => null) : null);
           if (f) setSplit({ file: f, regions: null, ask: false });
           else repick.current?.click();
         } : undefined}
@@ -217,12 +254,20 @@ function Shell() {
         items={[
           { label: "변환하기", href: "#", current: !jobId && !building && !site && page === "home" },
           { label: "샘플 건물", href: "#sample", current: !jobId && page === "sample" },
-          { label: "내 기록", href: "#history", current: !jobId && page === "history" },
+          { label: auth.status === "user" ? "내 도면" : "내 기록", href: "#history", current: !jobId && page === "history" },
           { label: "사용법", href: "#how", current: !jobId && page === "how" },
           { label: "소개", href: "#about", current: !jobId && page === "about" },
         ]}
         menuLabel="메뉴"
         navAlign="center"
+        action={auth.status === "user" ? (
+          <span className="flex items-center gap-3 text-body-sm">
+            <span className="max-w-32 truncate text-ink-2" title={auth.user.username}>{auth.user.name}</span>
+            <Button size="sm" variant="text" onClick={() => { logout(); restart(); toast({ message: "로그아웃했어요" }); }}>로그아웃</Button>
+          </span>
+        ) : auth.status !== "disabled" ? (
+          <Button size="sm" variant="secondary" href="#login">로그인</Button>
+        ) : undefined}
       />
       {/* 첫 화면은 무대가 화면 끝까지(container 밖), 나머지는 본문 폭 */}
       <main className={cx("flex-1", jobId || building || site || page !== "home" ? "container-page pb-24" : "")}>{content}</main>
@@ -240,7 +285,9 @@ function Shell() {
       />
       <footer className="border-t border-line">
         <div className="container-page flex flex-wrap justify-between gap-2 py-6 text-label text-ink-3">
-          <span>로그인 없이 써요. 결과는 작업 주소를 아는 사람만 열 수 있어요.</span>
+          <span>{auth.status === "user"
+            ? "올린 도면은 내 계정에만 보여요. 다 쓰면 로그아웃해 주세요."
+            : "로그인 없이 써요. 결과는 작업 주소를 아는 사람만 열 수 있어요."}</span>
           <span>
             Auto-BIM · 가천대 AI P-실무프로젝트 2분반 3조 ·{" "}
             {/* 함께 배포되는 글꼴(SIL OFL 1.1)·라이브러리(MIT) 라이선스 전문 — 빌드 때 scripts/licenses.mjs가 만든다 */}
@@ -253,7 +300,7 @@ function Shell() {
 }
 
 /** 첫 화면 — 글은 거의 없이 가운데 3D 모형이 주인공. 할 수 있는 일은 "평면도 올리기" 하나. 설명은 메뉴(사용법·소개)로. */
-function UploadStage({ busy, error, onFile, onSample }: { busy: boolean; error?: string; onFile: (f: File) => void; onSample: () => void }) {
+function UploadStage({ busy, error, onFile, onSample, saving }: { busy: boolean; error?: string; onFile: (f: File) => void; onSample: () => void; saving?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
 
@@ -336,6 +383,7 @@ function UploadStage({ busy, error, onFile, onSample }: { busy: boolean; error?:
         <p className="text-label text-ink-3">
           이미지·DXF를 끌어다 놓아도 돼요 ·{" "}
           <button type="button" onClick={onSample} className="underline underline-offset-4 hover:text-ink">샘플로 해 보기</button>
+          {saving ? <><br />올린 도면은 내 도면에 남아요</> : null}
         </p>
         {error ? <p role="alert" className="text-body-sm text-danger">{error}</p> : null}
       </div>

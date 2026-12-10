@@ -5,7 +5,7 @@
 //   내 건물(#b=…): 층마다 올린 도면의 작업 ID + 층고·계단·용도. 주소에 다 들어 있어 새로 고쳐도 남는다.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Dialog, Dropzone, PanelSection, Segmented, Select, SpecList, StageBar, TextField, cx } from "@design";
-import { ApiError, errorText, ACCEPT, MAX_UPLOAD_MB, fileUrl, downloadName, type Job } from "./api";
+import { ApiError, errorText, ACCEPT, MAX_UPLOAD_MB, fileLink, type Job } from "./api";
 import {
   USE_LABEL, SLAB_MM, buildingHash, placeOf, effectiveStairs, defaultFloorHeight, nextStairId, stairDims, stairRiseTread,
   type Building, type FloorModel, type FloorRef, type Stair, type UseKey,
@@ -373,7 +373,7 @@ function FloorRow({ f, autoStairs, i, n, job, sample, onPatch, onMove, onRemove,
   const [h, setH] = useState(String(f.heightMm / 1000));
   useEffect(() => setH(String(f.heightMm / 1000)), [f.heightMm]);
   const status = sample ? null : !job ? "불러오는 중" : job.status === "failed" && job.result_revision === null ? errorText(job.error?.code ?? "", job.error?.message) : job.result_revision === null ? "인식 중" : null;
-  const dxf = job ? fileUrl(job, "dxf") : null;
+  const dxf = job?.files.dxf ? fileLink(job, "dxf") : null;
   return (
     <li className="border-b border-line py-4">
       <div className="flex items-baseline justify-between gap-2">
@@ -400,7 +400,7 @@ function FloorRow({ f, autoStairs, i, n, job, sample, onPatch, onMove, onRemove,
       {n > 1 ? <PlaceControls f={f} onPatch={onPatch} /> : null}
       <div className="mt-2 flex flex-wrap gap-x-4 text-label">
         {!sample && onEdit ? <button type="button" onClick={onEdit} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">이 층 벽·문·창 고치기</button> : null}
-        {dxf && job ? <a href={dxf} download={downloadName(job, "dxf")} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">.dxf 받기</a> : null}
+        {dxf ? <a {...dxf} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">.dxf 받기</a> : null}
         {!sample ? <button type="button" onClick={onRemove} className="text-danger underline-offset-4 hover:underline">층 빼기</button> : null}
       </div>
     </li>
