@@ -5,7 +5,7 @@
 // 보충 입력을 보내면 다시 queued가 되고 revision이 1 오른다. 그동안에도 job.plan·files는
 // "마지막 성공 결과"(result_revision)를 그대로 갖고 있어서, 화면은 이전 결과를 계속 보여줄 수 있다.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, getJob, type Job } from "./api";
+import { ApiError, fileBlob, fileNeedsAuth, fileUrl, getJob, type FileKind, type Job } from "./api";
 
 const busy = (j: Job | null) => j?.status === "queued" || j?.status === "running";
 
@@ -102,4 +102,39 @@ export function useJobs(ids: string[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return jobs;
+}
+
+/**
+ * 결과 파일을 3D 뷰어 같은 "주소를 받는 곳"에 넘길 때. 익명 작업은 서버 주소 그대로,
+ * 로그인 작업은 헤더를 붙여 받아 blob 주소로 바꾼다(GLTFLoader는 헤더 없이 주소를 부르므로 404가 난다).
+ * url: 주소(받는 중이면 null) · error: 받지 못한 이유
+ */
+export function useFileUrl(job: Job, kind: FileKind) {
+  const direct = !fileNeedsAuth(job);
+  const plain = fileUrl(job, kind);
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const shown = useRef<string | null>(null); // 지금 넘겨 준 blob 주소 — 새 것이 오면(또는 화면을 떠나면) 놓아준다
+  const key = `${job.id}:${kind}:${job.result_revision ?? 0}`;
+  useEffect(() => {
+    if (direct || !plain) return;
+    let alive = true;
+    setError(null);
+    fileBlob(job, kind).then(
+      (b) => {
+        if (!alive) return;
+        // 새 리비전을 받을 때까지는 앞 리비전을 계속 보여 준다(뷰어가 빈 화면으로 깜빡이지 않게)
+        if (shown.current) URL.revokeObjectURL(shown.current);
+        shown.current = URL.createObjectURL(b);
+        setUrl(shown.current);
+      },
+      (e: Error) => alive && setError(e.message),
+    );
+    return () => { alive = false; };
+    // 같은 리비전이면 다시 받지 않는다(job 객체는 폴링마다 새로 온다)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, direct, !!plain]);
+  useEffect(() => () => { if (shown.current) URL.revokeObjectURL(shown.current); }, []);
+  if (direct) return { url: plain, error: null };
+  return { url, error };
 }

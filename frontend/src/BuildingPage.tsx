@@ -5,7 +5,7 @@
 //   내 건물(#b=…): 층마다 올린 도면의 작업 ID + 층고·계단·용도. 주소에 다 들어 있어 새로 고쳐도 남는다.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Dialog, Dropzone, PanelSection, Segmented, Select, SpecList, StageBar, TextField, cx } from "@design";
-import { ApiError, errorText, ACCEPT, MAX_UPLOAD_MB, fileUrl, downloadName, type Job } from "./api";
+import { ApiError, errorText, ACCEPT, MAX_UPLOAD_MB, fileLink, type Job } from "./api";
 import {
   USE_LABEL, SLAB_MM, buildingHash, placeOf, effectiveStairs, defaultFloorHeight, nextStairId, stairDims, stairRiseTread,
   type Building, type FloorModel, type FloorRef, type Stair, type UseKey,
@@ -26,6 +26,8 @@ import { useJobs } from "./useJob";
 import { createJobRemembered } from "./history";
 import { checkPlan } from "./checks";
 import { rememberReturn } from "./navContext";
+import { stairStepsFor } from "./fixes";
+import { StageNote } from "./StageNote";
 
 const BuildingView = lazy(() => import("./BuildingView").then((m) => ({ default: m.BuildingView })));
 
@@ -132,8 +134,6 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
           {back ? <button type="button" onClick={back.onClick} className="mb-3 block text-label text-ink-3 underline-offset-4 hover:text-ink hover:underline">← {back.label}</button> : null}
           <p className="eyebrow mb-2">{sampleState ? "샘플 건물" : "내 건물"} · <span className="tabular-nums">{refs.length}</span>개 층</p>
           <h1 className="font-display text-display-sm tracking-display">{sampleState ? "샘플 주택" : title ?? "건물 보기"}</h1>
-          {/* 이 화면이 무엇인지 한 줄 — 작업 화면(한 층 고치기)과 역할이 다르다 */}
-          <p className="mt-1 text-body-sm text-ink-3">층을 쌓아 건물 전체를 보고 계단·위험을 검토하는 화면 · 3D는 화면에서 그린 미리보기예요(받는 파일은 층마다 작업 화면에서)</p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-48">
@@ -164,6 +164,8 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
       <div className="grid gap-8 lg:grid-cols-12">
         {/* 무대: 테두리 상자 없이. 층 고르기는 왼쪽 위, 보이기는 아래 가장자리 도구 줄(StageBar — 좁은 화면에선 무대 아래로) */}
         <section aria-label="건물 3D" className="min-w-0 lg:col-span-8">
+          {/* 넓은 화면: 오른쪽 목록을 내려도 무대가 따라온다(sticky) — 전에는 무대가 일찍 끝나 오류를 보며 위아래로 오가야 했다(2026-12-05) */}
+          <div className="lg:sticky lg:top-20">
           <div className="relative stage-backdrop">
             <div className="relative aspect-4/3 overflow-hidden">
               {ready ? (
@@ -186,6 +188,7 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
               ) : (
                 <p className="grid size-full place-items-center text-body-sm text-ink-3">{refs.length ? "층 도면을 불러오는 중…" : "층을 추가해 주세요"}</p>
               )}
+              {ready ? <StageNote title="건물 미리보기" detail="층을 쌓아 계단·위험을 봐요 · 파일에는 안 들어가요" /> : null}
               {ready ? (
                 <div className="absolute top-3 left-3 z-10">
                   <Segmented
@@ -219,6 +222,7 @@ export function BuildingPage({ sample, building, onChange, title, back, upload }
               <p className="text-body-sm text-ink-3">이 요소에는 걸린 위험이 없어요.</p>
             </PanelSection>
           ) : null}
+          </div>
         </section>
 
         <aside aria-label="검토와 층" className="min-w-0 lg:col-span-4">
@@ -369,7 +373,7 @@ function FloorRow({ f, autoStairs, i, n, job, sample, onPatch, onMove, onRemove,
   const [h, setH] = useState(String(f.heightMm / 1000));
   useEffect(() => setH(String(f.heightMm / 1000)), [f.heightMm]);
   const status = sample ? null : !job ? "불러오는 중" : job.status === "failed" && job.result_revision === null ? errorText(job.error?.code ?? "", job.error?.message) : job.result_revision === null ? "인식 중" : null;
-  const dxf = job ? fileUrl(job, "dxf") : null;
+  const dxf = job?.files.dxf ? fileLink(job, "dxf") : null;
   return (
     <li className="border-b border-line py-4">
       <div className="flex items-baseline justify-between gap-2">
@@ -396,7 +400,7 @@ function FloorRow({ f, autoStairs, i, n, job, sample, onPatch, onMove, onRemove,
       {n > 1 ? <PlaceControls f={f} onPatch={onPatch} /> : null}
       <div className="mt-2 flex flex-wrap gap-x-4 text-label">
         {!sample && onEdit ? <button type="button" onClick={onEdit} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">이 층 벽·문·창 고치기</button> : null}
-        {dxf && job ? <a href={dxf} download={downloadName(job, "dxf")} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">.dxf 받기</a> : null}
+        {dxf ? <a {...dxf} className="text-ink-3 underline-offset-4 hover:text-ink hover:underline">.dxf 받기</a> : null}
         {!sample ? <button type="button" onClick={onRemove} className="text-danger underline-offset-4 hover:underline">층 빼기</button> : null}
       </div>
     </li>
@@ -465,6 +469,7 @@ function StairEditor({ floor, risky, selected, setSelected, onChange, onClose, u
   const st = floor?.stairs.find((s) => s.id === selected) ?? null;
   const std = STAIR_STD[use];
   const set = (p: Partial<Stair>) => floor && st && onChange(floor.stairs.map((s) => (s.id === st.id ? { ...s, ...p } : s)));
+  const maxRiser = use === "apartment" && st?.kind === "private" ? 200 : std.riser; // rules.ts와 같은 기준
   const open = floor !== null;
   /** 고른 계단 하나만 지운다(그린 순서와 상관없이). 지우기도 되돌리기로 되살릴 수 있다 */
   const removeStair = (id: string) => {
@@ -555,7 +560,13 @@ function StairEditor({ floor, risky, selected, setSelected, onChange, onClose, u
                   { label: "단너비", value: Math.round(stairRiseTread(st, floor.heightMm).tread), unit: "mm" },
                 ]} />
                 <StepsField key={st.id} value={st.steps} onCommit={(v) => set({ steps: v })}
-                  hint={(() => { const r = use === "apartment" && st.kind === "private" ? 200 : std.riser; return `${USE_LABEL[use]}${use === "apartment" ? (st.kind === "private" ? " 세대 내 계단" : " 공용 계단") : ""} 기준 단높이 ${r}mm 이하 → ${Math.ceil(floor.heightMm / r)}단 이상`; })()} />
+                  hint={`${USE_LABEL[use]}${use === "apartment" ? (st.kind === "private" ? " 세대 내 계단" : " 공용 계단") : ""} 기준 단높이 ${maxRiser}mm 이하 → ${stairStepsFor(floor.heightMm, maxRiser)}단 이상`} />
+                {/* 고치기: 단높이가 기준을 넘으면 기준을 넘지 않는 가장 적은 단 수로. 단이 늘면 단너비가 줄어든다 — 바로 위 수치로 확인 */}
+                {stairRiseTread(st, floor.heightMm).riser > maxRiser ? (
+                  <Button size="sm" variant="secondary" onClick={() => set({ steps: stairStepsFor(floor.heightMm, maxRiser) })}>
+                    고치기 · {stairStepsFor(floor.heightMm, maxRiser)}단으로 (단높이 {Math.round(floor.heightMm / stairStepsFor(floor.heightMm, maxRiser))}mm)
+                  </Button>
+                ) : null}
                 {use === "apartment" ? (
                   <Select label="계단 종류" value={st.kind ?? "shared"} onChange={(e) => set({ kind: e.target.value as Stair["kind"] })}
                     hint="공동주택은 공용 계단과 세대 내 계단의 기준이 달라요(주택건설기준 제16조)"

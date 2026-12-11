@@ -5,6 +5,7 @@
 // 색은 site-theme.css의 역할 이름(--color-wall, --color-door …)만 쓴다.
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Opening, Plan, Wall } from "./api";
+import type { PlanDiff } from "./planHistory";
 import { elementName, findElement, mm, openingCenter, planBounds, wallDir } from "./plan";
 import { NEW_PREFIX } from "./draft";
 import { SPACE_LABEL, type Stair } from "./building";
@@ -19,6 +20,7 @@ type Props = {
   risky?: Set<string>; // 위험으로 걸린 요소(빨간 테두리)
   onDrawStair?: (r: { x0: number; y0: number; x1: number; y1: number }) => void; // 있으면 "계단 그리기" 상태 — 끌어서 사각형
   overlay?: PlanOverlay | null; // 원본 도면을 위에 겹쳐 보기
+  diff?: (PlanDiff & { old: Plan }) | null; // 앞 리비전과 비교 — 바뀐 곳·새로 생긴 곳 테두리, 지운 것은 앞 리비전 자리에 점선
 };
 
 /**
@@ -61,7 +63,7 @@ const pressable = (id: string, onSelect: Props["onSelect"]) => ({
   },
 });
 
-export function PlanView({ plan, removed, review, selected, onSelect, stairs = [], risky, onDrawStair, overlay }: Props) {
+export function PlanView({ plan, removed, review, selected, onSelect, stairs = [], risky, onDrawStair, overlay, diff }: Props) {
   const flip = useRef<SVGGElement>(null);
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   // 화면 좌표 → 도면(mm) 좌표: 뒤집힌 묶음의 변환 행렬을 거꾸로
@@ -171,6 +173,29 @@ export function PlanView({ plan, removed, review, selected, onSelect, stairs = [
             </g>
           );
         })}
+        {/* 리비전 비교 — 누르기를 막지 않게(pointer-events 없음). 축척만 바뀐 경우는 테두리를 그리지 않는다(모두 바뀜) */}
+        {diff ? (
+          <g pointerEvents="none" aria-hidden>
+            {plan.walls.filter((w) => diff.changed.has(w.id) || diff.added.includes(w.id)).map((w) => (
+              <polygon key={`dw-${w.id}`} points={wallPoly(w, 0, undefined, 140)} fill="none" stroke="var(--color-changed)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+            ))}
+            {plan.openings.filter((o) => diff.changed.has(o.id) || diff.added.includes(o.id)).map((o) => {
+              const w = walls.get(o.wall_id);
+              if (!w) return null;
+              const c = openingCenter(o, w);
+              return <circle key={`do-${o.id}`} cx={c.x} cy={c.y} r={Math.max(o.width * 0.75, 320)} fill="none" stroke="var(--color-changed)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />;
+            })}
+            {diff.removedWalls.map((w) => (
+              <polygon key={`rw-${w.id}`} points={wallPoly(w)} fill="none" stroke="var(--color-changed)" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+            ))}
+            {diff.removedOpenings.map((o) => {
+              const w = diff.old.walls.find((x) => x.id === o.wall_id);
+              if (!w) return null;
+              const c = openingCenter(o, w);
+              return <circle key={`ro-${o.id}`} cx={c.x} cy={c.y} r={Math.max(o.width * 0.6, 260)} fill="none" stroke="var(--color-changed)" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />;
+            })}
+          </g>
+        ) : null}
         {drag ? (
           <rect x={Math.min(drag.x0, drag.x1)} y={Math.min(drag.y0, drag.y1)} width={Math.abs(drag.x1 - drag.x0)} height={Math.abs(drag.y1 - drag.y0)}
             fill="var(--color-accent)" fillOpacity={0.12} stroke="var(--color-accent)" strokeDasharray="5 3" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />

@@ -1,15 +1,17 @@
-// 내 기록 — 내가 올린 도면(작업) 목록. 기록을 읽고 쓰는 일은 모두 이 파일 하나를 거친다.
+// 내 기록 — 내가 올린 도면 목록. 기록을 읽고 쓰는 일은 모두 이 파일 하나를 거친다. 두 가지가 있다.
 //
-// 지금: 로그인이 없어서 이 브라우저(localStorage)에만 저장한다. 다른 기기·다른 브라우저에서는 보이지 않는다.
-// 나중: 백엔드가 로그인과 "내 작업 목록" API를 주면 `historyStore`를 서버 구현으로 바꾼다.
-//       화면(HistoryPage)과 올리기 코드는 HistorySource만 보므로 그대로 둔다. 그래서 일부러 비동기(Promise)로 맞춰 두었다.
+// 1) 로그인 안 함: 이 브라우저(localStorage)에만 저장한다(historyStore). 다른 기기·다른 브라우저에서는 보이지 않는다.
+// 2) 로그인함(API 0.4.0): 토큰을 붙여 올리면 서버가 원본을 "내 도면"으로 보관한다(useDrawings). 이 브라우저에는 남기지 않는다.
+//    처음에는 historyStore를 서버 구현으로 바꿀 생각이었지만, 서버 도면은 뜻이 달라 따로 두었다:
+//    - 지우기 = 서버에서 원본과 결과가 모두 지워진다(브라우저 기록 지우기는 목록에서만 뺀다)
+//    - 결과(작업)는 72시간 뒤 사라져도 원본이 남아 "다시 변환"할 수 있다(latest_job_id가 404면 정상)
 //
 // 저장하는 것: 작업 ID · 파일 이름 · 올린 시각(UTC) · 나눈 도면이면 원본 이름. 원본 그림은 sourceImages.ts(IndexedDB)가 따로 둔다.
 // ⚠ 작업 ID는 그 결과를 여는 열쇠다(주소만 알면 열린다). 같은 브라우저를 쓰는 사람은 기록을 볼 수 있다.
 // 규칙을 바꾸면 scripts/test-units.mjs의 기록 테스트도 함께 고친다.
 import { useCallback, useEffect, useState } from "react";
-import { createJob, type Job } from "./api";
-import { clearSources, deleteSource, saveSource } from "./sourceImages";
+import { createJob, listDrawings, type Drawing, type Job } from "./api";
+import { clearSources, deleteSource, rememberSource, saveSource } from "./sourceImages";
 
 export type HistoryItem = {
   jobId: string;
@@ -98,12 +100,43 @@ export const historyStore: HistorySource = localHistory;
 
 // ─── 쓰는 쪽 ──────────────────────────────────────────────────────────────
 
-/** 도면을 올리고(작업 생성) 내 기록에 남긴다. 올리는 곳(첫 화면·도면 나누기·위층 추가)은 모두 이것을 부른다 */
+/** 도면을 올리고(작업 생성) 내 기록에 남긴다. 올리는 곳(첫 화면·도면 나누기·위층 추가)은 모두 이것을 부른다.
+ *  로그인해서 올렸으면(drawing_id) 서버가 보관하므로 이 브라우저에는 기록도 원본도 남기지 않는다 — 같은 PC를 쓰는 다른 사람에게 보이지 않게.
+ *  그때 원본이 필요하면(도면 나누기) 서버에서 다시 받는다(api.drawingFile). */
 export async function createJobRemembered(file: File, opts: { sheet?: string } = {}): Promise<Job> {
   const job = await createJob(file);
+  if (job.drawing_id) {
+    if (job.input.type === "image") rememberSource(job.id, file); // 이 탭에서만(인식 중 미리보기·겹쳐 보기)
+    window.dispatchEvent(new Event(DRAWINGS_CHANGED));
+    return job;
+  }
   if (job.input.type === "image") await saveSource(job.id, file, file.name); // 겹쳐 보기·도면 나누기용 원본
   await historyStore.add({ jobId: job.id, filename: job.input.filename || file.name, at: job.created_at || new Date().toISOString(), ...opts });
   return job;
+}
+
+// ─── 내 도면 (로그인, 서버) ───────────────────────────────────────────────
+
+export const DRAWINGS_CHANGED = "autobim:drawings"; // 올리기·지우기·다시 변환 뒤 목록을 다시 읽게
+
+/** 내 도면 목록(최신순). 불러오는 중이면 null, 실패하면 error */
+export function useDrawings(enabled: boolean) {
+  const [items, setItems] = useState<Drawing[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(() => {
+    if (!enabled) return;
+    listDrawings().then(
+      (d) => { setItems(d ?? []); setError(null); },
+      (e: Error) => setError(e.message),
+    );
+  }, [enabled]);
+  useEffect(() => {
+    setItems(null);
+    reload();
+    window.addEventListener(DRAWINGS_CHANGED, reload);
+    return () => window.removeEventListener(DRAWINGS_CHANGED, reload);
+  }, [reload]);
+  return { items, error, reload };
 }
 
 /** 기록 목록 + 다시 읽기. 다른 탭에서 바뀌어도 따라간다 */

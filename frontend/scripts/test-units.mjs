@@ -1,4 +1,4 @@
-// 순수 함수 테스트 — 객체별 점검(checks.ts), 도면 덩어리 찾기(sheet.ts), 건물 쌓기(building.ts), 내 기록(history.ts).
+// 순수 함수 테스트 — 객체별 점검(checks.ts), 도면 덩어리 찾기(sheet.ts), 건물 쌓기(building.ts), 내 기록(history.ts), Vercel 넘기기 규칙(vercel-output.mjs).
 // 실행: npm test  (esbuild로 TS를 묶어 node --test로 돌린다. esbuild는 vite가 함께 설치한다)
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,14 +13,14 @@ const dir = mkdtempSync(join(tmpdir(), "autobim-test-"));
 // (전에는 URL.pathname을 썼는데 Windows에서 "/C:/…"가 돼 esbuild가 파일을 못 찾았다)
 await build({
   stdin: {
-    contents: `export * from "./checks"; export { findBlobs, findRegions } from "./sheet"; export { stackOnto, unstack, siteLabels, decodeSite, siteHash } from "./building"; export { parseHistory, addItem, HISTORY_MAX } from "./history"; export { review } from "./rules";`,
+    contents: `export * from "./checks"; export { findBlobs, findRegions } from "./sheet"; export { stackOnto, unstack, siteLabels, decodeSite, siteHash } from "./building"; export { parseHistory, addItem, HISTORY_MAX } from "./history"; export { review } from "./rules"; export { fixForCheck, fixForRisk, stairStepsFor } from "./fixes"; export { diffPlans } from "./planHistory"; export { previewPlan, emptyDraft } from "./draft"; export { parseStoredAuth, errorFrom, fileNeedsAuth } from "./api"; export { validateLogin } from "./auth";`,
     resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
     loader: "ts",
   },
   bundle: true, format: "esm", platform: "node", outfile: join(dir, "out.mjs"), logLevel: "error",
   define: { "import.meta.env": "{}" }, // api.ts가 읽는 Vite 환경 값 — 테스트에서는 비워 둔다
 });
-const { checkPlan, hasOtherPlans, findBlobs, findRegions, stackOnto, unstack, siteLabels, decodeSite, siteHash, parseHistory, addItem, HISTORY_MAX, review } = await import(pathToFileURL(join(dir, "out.mjs")).href);
+const { checkPlan, hasOtherPlans, findBlobs, findRegions, stackOnto, unstack, siteLabels, decodeSite, siteHash, parseHistory, addItem, HISTORY_MAX, review, fixForCheck, fixForRisk, stairStepsFor, diffPlans, previewPlan, emptyDraft, parseStoredAuth, errorFrom, fileNeedsAuth, validateLogin } = await import(pathToFileURL(join(dir, "out.mjs")).href);
 
 // 8m × 5m 방 하나: 외벽 4개 + 문 1개 + 창 1개
 const wall = (id, x0, y0, x1, y1, o = {}) => ({ id, start: { x: x0, y: y0 }, end: { x: x1, y: y1 }, thickness: 200, height: 2400, kind: "exterior", confidence: 0.9, ...o });
@@ -177,4 +177,106 @@ test("위험 검토: 용도·연면적·계단 종류에 따라 법규/통상 �
   // 계단참: 공용은 2m 넘으면 법규, 세대 내는 의무에서 제외(층고 2.9m → 없음)
   assert.deepEqual(pick(review([fl(8, 5, [st(1.3)])], "apartment"), "계단참 필요"), ["law"]);
   assert.deepEqual(pick(review([fl(8, 5, [st(1.0, 17, "private")])], "apartment"), "계단참 필요"), []);
+});
+
+test("고치기 제안: 벽 밖 문은 벽 안 빈자리로, 벽보다 높은 창은 높이를 맞춘다 — 담으면 점검이 사라진다", () => {
+  const p = room();
+  p.openings.push(opening("o3", "w1", 7900)); // 벽 밖
+  p.openings.push(opening("o4", "w2", 2500, { type: "window", height: 2000, sill_height: 900 })); // 900+2000 > 2400
+  let d = emptyDraft();
+  for (const c of checkPlan(p)) {
+    const f = fixForCheck(c, p);
+    if (f && f.sure) d = f.apply(d);
+  }
+  const after = previewPlan(p, d);
+  assert.deepEqual(checkPlan(after).map((c) => c.code).filter((c) => c === "opening_outside" || c === "opening_too_tall"), []);
+  const o3 = after.openings.find((o) => o.id === "o3");
+  assert.ok(o3.position + o3.width / 2 <= 8000 && Math.abs(o3.position - 2000) >= 900, "벽 안, o1과 안 겹침");
+  assert.equal(after.openings.find((o) => o.id === "o4").height, 1500);
+});
+
+test("고치기 제안: 좁은 문은 벽에 자리가 있을 때만 넓힌다 · 계단 단 수", () => {
+  const p = room();
+  p.openings[0].width = 700;
+  const risk = review([{ jobId: "j", name: "1F", heightMm: 2900, stairs: [], plan: p, index: 0 }], "apartment").find((f) => f.kind === "door");
+  assert.ok(risk, "좁은 문이 걸린다");
+  const f = fixForRisk(risk, p);
+  assert.equal(previewPlan(p, f.apply(emptyDraft())).openings[0].width, 900);
+  const tiny = room({ walls: [wall("w1", 0, 0, 800, 0)], openings: [opening("o1", "w1", 400, { width: 600 })] });
+  const r2 = { ...risk, elementId: "o1" };
+  assert.equal(fixForRisk(r2, tiny), null, "벽이 짧으면 제안하지 않음");
+  assert.equal(stairStepsFor(2900, 180), 17);
+});
+
+test("리비전 비교: 바뀐 것·새로 생긴 것·지운 것·축척", () => {
+  const a = room();
+  const b = room();
+  b.openings[0].width = 1000;
+  b.openings.pop(); // o2 지움
+  b.walls.push(wall("w9", 4000, 0, 4000, 5000, { kind: "interior" }));
+  const d = diffPlans(a, b);
+  assert.deepEqual([...d.changed.keys()], ["o1"]);
+  assert.match(d.changed.get("o1")[0], /폭 900 → 1,000 mm/);
+  assert.deepEqual(d.added, ["w9"]);
+  assert.deepEqual(d.removedOpenings.map((o) => o.id), ["o2"]);
+  assert.equal(d.count, 3);
+  const c = room({ scale: { source: "user", estimated: false, mm_per_px: 12 } });
+  c.walls = c.walls.map((w) => ({ ...w, end: { x: w.end.x * 1.2, y: w.end.y * 1.2 } }));
+  const ds = diffPlans(a, c);
+  assert.ok(ds.scale && ds.changed.size === 0, "축척이 바뀌면 좌표 차이는 한 줄로");
+});
+
+// ─── 로그인 (API 0.4.0) ───────────────────────────────────────────────────
+
+test("저장된 로그인: 모양이 맞고 만료 1분 전보다 이르면만 쓴다", () => {
+  const now = 1_000_000_000_000;
+  const user = { id: 1, username: "alice", name: "앨리스", created_at: "2026-12-10T00:00:00Z" };
+  const ok = JSON.stringify({ token: "t", exp: now + 3600_000, user });
+  assert.equal(parseStoredAuth(ok, now).user.name, "앨리스");
+  assert.equal(parseStoredAuth(JSON.stringify({ token: "t", exp: now + 30_000, user }), now), null); // 1분 안에 만료
+  assert.equal(parseStoredAuth(JSON.stringify({ token: "t", exp: now - 1, user }), now), null);
+  assert.equal(parseStoredAuth(JSON.stringify({ token: "", exp: now + 3600_000, user }), now), null);
+  assert.equal(parseStoredAuth(JSON.stringify({ token: "t", exp: now + 3600_000, user: { id: "1" } }), now), null);
+  assert.equal(parseStoredAuth("{깨진", now), null);
+  assert.equal(parseStoredAuth(null, now), null);
+});
+
+test("오류 해석: 앱 오류는 code로, 422 배열은 부른 곳이 정한 코드로", () => {
+  assert.equal(errorFrom(409, { detail: { code: "username_taken", message: "x" } }).code, "username_taken");
+  assert.equal(errorFrom(401, { detail: { code: "invalid_token", message: "x" } }).message, "로그인이 만료됐어요. 다시 로그인해 주세요.");
+  assert.equal(errorFrom(422, { detail: [{ loc: ["body", "name"], msg: "missing" }] }).code, "invalid_supplement"); // 보충 입력 기본값
+  assert.equal(errorFrom(422, { detail: [{ loc: ["body", "name"] }] }, "invalid_input").code, "invalid_input");
+  assert.equal(errorFrom(503, { detail: { code: "auth_disabled", message: "x" } }).status, 503);
+  assert.equal(errorFrom(502, null).code, "502");
+});
+
+test("파일에 헤더가 필요한 작업 = 로그인해서 만든 작업(drawing_id)", () => {
+  assert.equal(fileNeedsAuth({ drawing_id: "abc" }), true);
+  assert.equal(fileNeedsAuth({ drawing_id: null }), false);
+  assert.equal(fileNeedsAuth({}), false); // 0.3.0 서버는 칸이 없다
+});
+
+test("가입 폼 검사: 서버 규칙과 같게", () => {
+  const v = (o) => ({ username: "alice_1", password: "12345678", name: "앨리스", ...o });
+  assert.deepEqual(validateLogin("signup", v()), {});
+  assert.ok(validateLogin("signup", v({ username: "abc" })).username); // 4자 미만
+  assert.ok(validateLogin("signup", v({ username: "a".repeat(33) })).username);
+  assert.ok(validateLogin("signup", v({ username: "한글아이디" })).username);
+  assert.ok(validateLogin("signup", v({ password: "1234567" })).password);
+  assert.ok(validateLogin("signup", v({ name: "   " })).name);
+  assert.ok(validateLogin("signup", v({ name: "가".repeat(101) })).name);
+  assert.deepEqual(validateLogin("login", v({ username: "abc", password: "1" })), {}); // 로그인은 비어 있는지만(규칙은 서버가)
+  assert.ok(validateLogin("login", v({ password: "" })).password);
+});
+
+test("Vercel 넘기기 주소: 주소·포트만 받고, /api·/health만 백엔드로", async () => {
+  const { parseOrigin, routes } = await import("./vercel-output.mjs");
+  assert.equal(parseOrigin(" http://10.0.0.1:8080/ "), "http://10.0.0.1:8080");
+  assert.equal(parseOrigin("https://api.example.com"), "https://api.example.com");
+  for (const bad of [undefined, "", "10.0.0.1:8080", "ftp://a", "http://a:8080/api", "http://a?x=1", "http://u:p@a"]) assert.throws(() => parseOrigin(bad), undefined, String(bad));
+  const r = routes("http://10.0.0.1:8080");
+  const proxied = r.filter((x) => x.dest).map((x) => [x.src, x.dest]);
+  assert.deepEqual(proxied, [["^/api/(.*)$", "http://10.0.0.1:8080/api/$1"], ["^/health$", "http://10.0.0.1:8080/health"]]);
+  assert.deepEqual(r.at(-1), { handle: "filesystem" }); // 넘기기가 정적 파일보다 먼저
+  assert.ok(r.slice(0, -1).every((x) => x.continue || x.dest)); // 헤더 규칙은 다음으로 넘어간다
 });
