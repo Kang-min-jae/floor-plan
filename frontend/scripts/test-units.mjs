@@ -1,4 +1,4 @@
-// 순수 함수 테스트 — 객체별 점검(checks.ts), 도면 덩어리 찾기(sheet.ts), 건물 쌓기(building.ts), 내 기록(history.ts).
+// 순수 함수 테스트 — 객체별 점검(checks.ts), 도면 덩어리 찾기(sheet.ts), 건물 쌓기(building.ts), 내 기록(history.ts), Vercel 넘기기 규칙(vercel-output.mjs).
 // 실행: npm test  (esbuild로 TS를 묶어 node --test로 돌린다. esbuild는 vite가 함께 설치한다)
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -267,4 +267,16 @@ test("가입 폼 검사: 서버 규칙과 같게", () => {
   assert.ok(validateLogin("signup", v({ name: "가".repeat(101) })).name);
   assert.deepEqual(validateLogin("login", v({ username: "abc", password: "1" })), {}); // 로그인은 비어 있는지만(규칙은 서버가)
   assert.ok(validateLogin("login", v({ password: "" })).password);
+});
+
+test("Vercel 넘기기 주소: 주소·포트만 받고, /api·/health만 백엔드로", async () => {
+  const { parseOrigin, routes } = await import("./vercel-output.mjs");
+  assert.equal(parseOrigin(" http://10.0.0.1:8080/ "), "http://10.0.0.1:8080");
+  assert.equal(parseOrigin("https://api.example.com"), "https://api.example.com");
+  for (const bad of [undefined, "", "10.0.0.1:8080", "ftp://a", "http://a:8080/api", "http://a?x=1", "http://u:p@a"]) assert.throws(() => parseOrigin(bad), undefined, String(bad));
+  const r = routes("http://10.0.0.1:8080");
+  const proxied = r.filter((x) => x.dest).map((x) => [x.src, x.dest]);
+  assert.deepEqual(proxied, [["^/api/(.*)$", "http://10.0.0.1:8080/api/$1"], ["^/health$", "http://10.0.0.1:8080/health"]]);
+  assert.deepEqual(r.at(-1), { handle: "filesystem" }); // 넘기기가 정적 파일보다 먼저
+  assert.ok(r.slice(0, -1).every((x) => x.continue || x.dest)); // 헤더 규칙은 다음으로 넘어간다
 });

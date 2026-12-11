@@ -27,6 +27,7 @@ design/     디자인 플레이북 (규칙·디자인 값·부품) — frontend�
 | 12-05 | **사용법 다시 쓰기**(순서 · 화면 두 개의 차이 · 작업/건물 화면 기능 · 색 약속 · 인식 오류와 위험 검토 · 어디에 남나 · 자주 묻는 것) · 3D·평면 왼쪽 위에 **이 그림이 무엇인지** 한 줄(제목 아래 역할 줄은 뺌) | #14 |
 | 12-05 | 넓은 화면에서 **무대(3D·평면)가 스크롤을 따라옴** — 오른쪽 오류 목록이 길어도 위아래로 오가지 않게(작업·건물 화면) | #15 |
 | 12-10 | **로그인·가입·내 도면**(백엔드 API 0.4.0) — 선택 기능, 익명 흐름은 그대로 · 로그인 작업의 파일은 헤더를 붙여 받기(3D·.dxf·.glb·.json) · 결과가 만료된 도면은 **다시 변환** · 서버에 로그인이 꺼져 있으면 로그인 메뉴를 숨김 | #16 |
+| 12-11 | **Vercel 배포 설정** — `/api`·`/health`를 Vercel이 백엔드로 넘김(https 화면 → http 서버) · 서버 주소는 Vercel 환경 변수 `BACKEND_ORIGIN`에만 · 보안 헤더·`/assets` 긴 캐시 | – |
 
 팀 서버는 실제 모델(seg-v1)로 떠 있다(autobim-be `docs/deploy-oci.md` 13장, 포트 8080). 위 기능은 로컬 백엔드(Fake)와 팀 서버 연결로 확인했다.
 
@@ -122,8 +123,13 @@ npm test                                                 # 객체별 점검·도
 
 | 부분 | 어디에 | 설정 |
 |---|---|---|
-| 프론트 | Vercel | 루트 디렉터리 `frontend`, 빌드 `npm run build`, 출력 `dist`, 환경 변수 `VITE_API_BASE=https://<백엔드 주소>` |
+| 프론트 | Vercel | 루트 디렉터리 `frontend`(빌드 명령은 `frontend/vercel.json`이 정함: `npm run build:vercel`). 환경 변수 **`BACKEND_ORIGIN=http://<서버>:8080`** 하나 — 레포에는 주소를 두지 않는다. `VITE_API_BASE`는 비워 둔다 |
+| 프론트(팀 서버) | OCI `/opt/autobim/fe` | 같은 서버의 Caddy가 화면과 `/api`를 함께 내보냄(autobim-be `docs/deploy-oci.md`) |
 | 백엔드 | 팀(OCI, autobim-be `docs/deploy-oci.md`) | 같은 주소에서 프론트와 `/api`를 함께 내보내는 구성(Caddy). 다른 주소에서 부를 때는 `AUTOBIM_CORS_ORIGINS`(기본 `*`, [Auto-BIM/autobim-be#32](https://github.com/Auto-BIM/autobim-be/pull/32)) |
+
+**Vercel이 백엔드를 부르는 방법**: Vercel 화면은 https, 백엔드는 http라 브라우저가 직접 부르면 막힌다(혼합 콘텐츠). 그래서 `/api/*`·`/health`는 Vercel이 서버 쪽에서 `BACKEND_ORIGIN`으로 넘긴다(Caddy와 같은 역할). `vercel.json`은 환경 변수를 못 읽으므로 `scripts/vercel-output.mjs`가 빌드 뒤 `dist`를 `.vercel/output`(Build Output API v3)으로 옮기며 넘기기 규칙·보안 헤더·`/assets` 긴 캐시를 만든다. `BACKEND_ORIGIN`이 없거나 형식이 틀리면 빌드가 멈춘다.
+- 로컬 확인: `cd frontend && BACKEND_ORIGIN=http://127.0.0.1:8080 npm run build:vercel` → `.vercel/output/config.json`
+- 아직 확인 못 한 것: Vercel 넘기기로 30MB 가까운 업로드가 통과하는지(통과 안 하면 큰 도면만 OCI 주소로)
 
 ## 백엔드 팀에 전할 것
 
@@ -159,7 +165,7 @@ npm test                                                 # 객체별 점검·도
 3. 실제 모델(seg-v1) 결과로 객체별 점검 기준·평면 찾기 다듬기 — 팀 서버 연결로 시작(실제 고해상도 도면으로 평면 찾기는 아직 캡처로만 확인)
 4. 벽 추가(평면에서 두 점 찍기 → `add_walls`), 문·창 위치를 평면에서 끌어서 옮기기
 5. ~~원본 겹쳐 보기~~ 됨(이 브라우저에 보관한 원본으로). 다른 기기에서도 되려면 백엔드 원본 API 필요
-6. 배포(Vercel 또는 팀 OCI의 `/opt/autobim/fe`)
+6. 배포 — Vercel 설정 만듦(`build:vercel`, 2026-12-11). 남은 것: 실제 배포 뒤 가입·업로드·큰 파일 확인, 팀 OCI의 `/opt/autobim/fe`
 7. `/health`의 `model`이 `fake`면 "시험용 인식이라 올린 그림과 상관없이 같은 결과" 안내 띄우기
 
 ## 기록
